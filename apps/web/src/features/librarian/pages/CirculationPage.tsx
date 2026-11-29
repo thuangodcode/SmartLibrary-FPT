@@ -932,7 +932,7 @@ function LoansView() {
                       {item.pickupAt ? (
                         <>
                           <span className="pickup-session-badge">
-                            {pickupLocalHour(item.pickupAt) < 12 ? 'Sáng (07:00 – 12:00)' : 'Chiều (13:00 – 17:00)'}
+                            {pickupLocalHour(item.pickupAt) < 12 ? 'Sáng (08:00 – 12:00)' : 'Chiều (13:00 – 17:00)'}
                           </span>
                           <div style={{ marginTop: '2px', fontSize: '11px', color: '#64748b' }}>
                             {formatDate(item.pickupAt)}

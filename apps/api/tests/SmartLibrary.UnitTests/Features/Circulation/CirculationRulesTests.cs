@@ -133,8 +133,40 @@ public class CirculationRulesTests
         localSlots.Should().NotBeEmpty();
         localSlots.Should().OnlyContain(slot => slot.DayOfWeek != DayOfWeek.Sunday);
         localSlots.Should().OnlyContain(slot => slot.Minute == 0 && slot.Second == 0);
-        localSlots.Should().OnlyContain(slot => slot.Hour == 7 || slot.Hour == 13);
+        localSlots.Should().OnlyContain(slot => slot.Hour == 8 || slot.Hour == 13);
         slots.Should().OnlyContain(slot => slot.Capacity == 3 && slot.RemainingCapacity == 3);
+    }
+
+    [Fact]
+    public void PickupSlots_OffersAfternoonAndHonorsTwoDayLimitAndSessionEnd()
+    {
+        var now = new DateTimeOffset(2026, 11, 30, 5, 30, 0, TimeSpan.Zero); // 12:30 in Vietnam
+        var settings = new CirculationSettings { PickupSlotMinutes = 30, PickupDaysAhead = 14, PickupCapacityPerSlot = 3 };
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
+        var localSlots = CirculationRules.PickupSlots(settings, now)
+            .Select(slot => TimeZoneInfo.ConvertTime(slot.PickupAt, zone))
+            .ToList();
+
+        localSlots.Where(slot => slot.Date == new DateTime(2026, 11, 30)).Select(slot => slot.Hour).Should().Equal(13);
+        localSlots.Select(slot => slot.Date).Distinct().Should().OnlyContain(date => date <= new DateTime(2026, 12, 2));
+        localSlots.Should().OnlyContain(slot => slot.DayOfWeek != DayOfWeek.Sunday);
+        localSlots.Should().Contain(slot => slot.Date == new DateTime(2026, 12, 1) && slot.Hour == 8);
+        localSlots.Should().Contain(slot => slot.Date == new DateTime(2026, 12, 1) && slot.Hour == 13);
+
+        var afterAfternoon = new DateTimeOffset(2026, 11, 30, 10, 1, 0, TimeSpan.Zero); // 17:01 in Vietnam
+        CirculationRules.PickupSlots(settings, afterAfternoon)
+            .Select(slot => TimeZoneInfo.ConvertTime(slot.PickupAt, zone).Date)
+            .Should().NotContain(new DateTime(2026, 11, 30));
+    }
+
+    [Theory]
+    [InlineData(1, 5)] // 08:00–12:00 Vietnam
+    [InlineData(6, 10)] // 13:00–17:00 Vietnam
+    public void PickupDeadline_UsesTheEndOfTheSelectedSession(int pickupUtcHour, int expectedDeadlineUtcHour)
+    {
+        var pickupAtUtc = new DateTime(2026, 11, 30, pickupUtcHour, 0, 0, DateTimeKind.Utc);
+        CirculationRules.GetPickupDeadlineUtc(pickupAtUtc)
+            .Should().Be(new DateTime(2026, 11, 30, expectedDeadlineUtcHour, 0, 0, DateTimeKind.Utc));
     }
 
     [Fact]

@@ -153,6 +153,7 @@ export const DEFAULT_PARAMS: Record<PolicyType, PolicyParameter[]> = {
     { key: 'hold_hours', value: '', label: 'Thời gian giữ sách (giờ)' },
     { key: 'pickup_deadline_hours', value: '', label: 'Hạn nhận sách (giờ)' },
     { key: 'pickup_capacity_per_slot', value: '', label: 'Số lượt nhận tối đa mỗi khung giờ' },
+    { key: 'pickup_days_ahead', value: '2', label: 'Số ngày đặt lịch nhận trước tối đa' },
   ],
   FineFee: [
     { key: 'overdue_fee_per_day', value: '', label: 'Phạt quá hạn mỗi ngày (đồng)' },

@@ -885,7 +885,7 @@ public class CirculationRepository : ICirculationRepository
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
             PickupCapacityPerSlot = Math.Max(1, ReadInt(reservation, "pickup_capacity_per_slot") ?? 5),
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
-            PickupDaysAhead = Math.Max(1, ReadInt(reservation, "pickup_days_ahead") ?? 14),
+            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
     }

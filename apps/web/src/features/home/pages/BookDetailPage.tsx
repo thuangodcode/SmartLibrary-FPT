@@ -376,11 +376,11 @@ const BookDetailPage = () => {
                     <label className="book-detail-pickup-label">Ngày đến nhận sách</label>
                     <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupModalOpen(true)} disabled={loadingPickupSlots || pickupSlots.length === 0}>
                       <CalendarDays size={18} />
-                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng' : 'Buổi chiều'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
+                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
                       <ArrowRight size={17} />
                     </button>
                     {pickupSlotsError && <p className="book-detail-pickup-error" role="alert">{pickupSlotsError}</p>}
-                    <p className="book-detail-pickup-note">Buổi sáng: 07:00–12:00 · Buổi chiều: 13:00–17:00. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi hẹn, yêu cầu sẽ tự hủy.</p>
+                    <p className="book-detail-pickup-note">Thời gian nhận sách: 08:00–12:00 và 13:00–17:00 · Có thể đặt lịch nhận trong tối đa 2 ngày tới. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
                   </>
                 )}
                 <div className="book-detail-circulation-actions">
@@ -556,7 +556,8 @@ const BookDetailPage = () => {
                   return pickupLocalDate(slot.pickupAt) === date;
                 });
                 const parsed = new Date(`${date}T12:00:00+07:00`);
-                return <button type="button" key={date} className={`book-pickup-date${selectedPickupDate === date ? ' is-selected' : ''}`} onClick={() => setSelectedPickupAt(dateSlots[0]?.pickupAt ?? '')}>
+                const hasAvailableSession = dateSlots.some((slot) => slot.remainingCapacity > 0);
+                return <button type="button" key={date} disabled={!hasAvailableSession} className={`book-pickup-date${selectedPickupDate === date ? ' is-selected' : ''}`} onClick={() => setSelectedPickupAt(dateSlots.find((slot) => slot.remainingCapacity > 0)?.pickupAt ?? '')}>
                   <span>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short' }).format(parsed)}</span>
                   <strong>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit' }).format(parsed)}</strong>
                   <small>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: 'short' }).format(parsed)}</small>
@@ -573,10 +574,12 @@ const BookDetailPage = () => {
                     const hour = pickupLocalHour(item.pickupAt);
                     return date === selectedPickupDate && (period === 'morning' ? hour < 12 : hour >= 12);
                   });
+                  const isAvailable = Boolean(slot && slot.remainingCapacity > 0);
                   const selected = selectedPickupAt === slot?.pickupAt;
-                  return <button type="button" key={period} disabled={!slot} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => slot && setSelectedPickupAt(slot.pickupAt)}>
+                  return <button type="button" key={period} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
                     <strong>{period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}</strong>
-                    <span>{period === 'morning' ? '07:00–12:00' : '13:00–17:00'}</span>
+                    <span>{period === 'morning' ? '08:00–12:00' : '13:00–17:00'}</span>
+                    {slot && <small>{isAvailable ? `Còn ${slot.remainingCapacity} lượt nhận` : 'Đã hết lượt nhận'}</small>}
                   </button>;
                 })}
               </div>

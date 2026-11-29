@@ -92,6 +92,8 @@ public static class PolicyParameterRules
             return ValidateInt(value, 0, MaxDays, "Số ngày cửa sổ gia hạn");
         if (HourKeys.Contains(key))
             return ValidateInt(value, MinHours, MaxHours, "Số giờ");
+        if (key.Equals("pickup_days_ahead", StringComparison.OrdinalIgnoreCase))
+            return ValidateInt(value, 1, 2, "Số ngày đặt lịch nhận trước tối đa");
         if (CountKeys.Contains(key))
             return ValidateInt(value, MinCount, MaxCount, "Số lượng");
         if (FeeKeys.Contains(key))

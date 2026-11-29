@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  BookCopy,
   Bookmark,
+  Boxes,
   ChartNoAxesCombined,
   ChevronDown,
   ChevronRight,
@@ -10,6 +12,7 @@ import {
   FileCheck,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Menu,
   PanelLeft,
   Sparkles,
@@ -48,7 +51,9 @@ const supportChildren = [
 
 const bookChildren = [
   { label: 'Danh mục đầu sách', to: '/librarian/books', icon: BookOpen, end: true },
-  { label: 'Bản sao & kệ sách', to: '/librarian/books/copies', icon: Bookmark, end: true },
+  { label: 'Danh sách bản sao', to: '/librarian/books/copies?tab=copies', icon: BookCopy, end: true },
+  { label: 'Quản lý kho', to: '/librarian/books/copies?tab=sorting', icon: Boxes, end: true },
+  { label: 'Quản lý kệ sách', to: '/librarian/books/copies?tab=locations', icon: MapPin, end: true },
 ];
 
 const navigation = [
@@ -89,7 +94,8 @@ export const LibrarianLayout: React.FC = () => {
     'Mượn sách': 'shell.circulationLoans', 'Trả sách': 'shell.circulationReturn', 'Đặt chỗ': 'shell.reservations',
     'Quá hạn & Sự cố': 'shell.overdue', 'Phí phạt': 'shell.fines', 'Đơn tiếp nhận': 'shell.supportRequests',
     'Phản hồi đơn': 'shell.supportReplies', 'Chat hỗ trợ': 'shell.supportReplies', 'Hồ sơ cá nhân': 'shell.profile',
-    'Danh mục đầu sách': 'shell.bookCatalog', 'Bản sao & kệ sách': 'shell.bookCopies',
+    'Danh mục đầu sách': 'shell.bookCatalog', 'Danh sách bản sao': 'shell.bookCopyList',
+    'Quản lý kho': 'shell.bookWarehouse', 'Quản lý kệ sách': 'shell.bookShelves',
   };
   const translateLabel = (label: string) => translatedLabels[label] ? t(translatedLabels[label]) : label;
   const location = useLocation();
@@ -349,7 +355,10 @@ export const LibrarianLayout: React.FC = () => {
                       onClick={() => setSidebarOpen(false)}
                       className={({ isActive }) => {
                         const isBookCatalogRoute = child.to === '/librarian/books' && location.pathname.startsWith('/librarian/books/categories');
-                        return `lib-nav-link lib-nav-child${isActive || isBookCatalogRoute ? ' lib-nav-link-active' : ''}`;
+                        const copyTab = child.to.match(/^\/librarian\/books\/copies\?tab=(copies|sorting|locations)$/)?.[1];
+                        const activeCopyTab = new URLSearchParams(location.search).get('tab') || 'copies';
+                        const isActiveCopyTab = Boolean(copyTab) && location.pathname === '/librarian/books/copies' && copyTab === activeCopyTab;
+                        return `lib-nav-link lib-nav-child${(copyTab ? isActiveCopyTab : isActive) || isBookCatalogRoute ? ' lib-nav-link-active' : ''}`;
                       }}
                     >
                       <child.icon size={16} strokeWidth={1.9} className="lib-nav-icon" />

@@ -560,7 +560,7 @@ const HistoryPage = () => {
                         const d = new Date(loan.pickupAt);
                         const hourStr = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23' }).format(d);
                         const hour = parseInt(hourStr, 10);
-                        const session = hour < 12 ? 'Buổi sáng (07:00 – 12:00)' : 'Buổi chiều (13:00 – 17:00)';
+                        const session = hour < 12 ? 'Buổi sáng (08:00 – 12:00)' : 'Buổi chiều (13:00 – 17:00)';
                         return `${session} ngày ${formatDate(loan.pickupAt)}`;
                       })()}
                     </span>

@@ -256,7 +256,7 @@ test('mobile profile status and messages follow submitted, rejected and approved
 test('mobile pickup sessions and exact due deadlines use Vietnam time', () => {
   const time = load('libraryTime.ts', {});
   assert.match(time.pickupSessionText('2026-11-25T00:00:00Z'), /Buổi sáng/);
-  assert.match(time.pickupSessionText('2026-11-25T06:00:00Z'), /Buổi chiều/);
+  assert.match(time.pickupSessionText('2026-11-25T06:00:00Z'), /Buổi chiều \(13:00–17:00\)/);
   assert.match(time.dueDeadlineText('2026-11-25T05:00:00Z'), /12:00/);
   assert.match(time.dueDeadlineText('2026-11-25T10:00:00Z'), /17:00/);
 });

@@ -161,29 +161,23 @@ public static class CirculationRules
         var capacity = settings.PickupCapacityPerSlot;
         var slots = new List<DateTimeOffset>();
 
-        for (var offset = 0; offset < Math.Max(1, settings.PickupDaysAhead); offset++)
+        var maxDaysAhead = Math.Clamp(settings.PickupDaysAhead, 0, 2);
+        for (var offset = 0; offset <= maxDaysAhead; offset++)
         {
             var date = today.AddDays(offset);
             if (date.DayOfWeek == DayOfWeek.Sunday) continue;
 
-            // Buổi sáng: 07:00 – 12:00
-            var morningLocal = DateTime.SpecifyKind(date.AddHours(7), DateTimeKind.Unspecified);
-            var morningPickup = new DateTimeOffset(morningLocal, zone.GetUtcOffset(morningLocal));
-            var morningEndLocal = DateTime.SpecifyKind(date.AddHours(12), DateTimeKind.Unspecified);
-            var morningEnd = new DateTimeOffset(morningEndLocal, zone.GetUtcOffset(morningEndLocal));
-            if (capacity > 0 && now < morningEnd)
+            // Mỗi ngày có hai buổi nhận: sáng 08:00–12:00 và chiều 13:00–17:00.
+            foreach (var (startHour, endHour) in new[] { (8, 12), (13, 17) })
             {
-                slots.Add(morningPickup);
-            }
-
-            // Buổi chiều: 13:00 – 17:00
-            var afternoonLocal = DateTime.SpecifyKind(date.AddHours(13), DateTimeKind.Unspecified);
-            var afternoonPickup = new DateTimeOffset(afternoonLocal, zone.GetUtcOffset(afternoonLocal));
-            var afternoonEndLocal = DateTime.SpecifyKind(date.AddHours(17), DateTimeKind.Unspecified);
-            var afternoonEnd = new DateTimeOffset(afternoonEndLocal, zone.GetUtcOffset(afternoonEndLocal));
-            if (capacity > 0 && now < afternoonEnd)
-            {
-                slots.Add(afternoonPickup);
+                var pickupLocal = DateTime.SpecifyKind(date.AddHours(startHour), DateTimeKind.Unspecified);
+                var pickupAt = new DateTimeOffset(pickupLocal, zone.GetUtcOffset(pickupLocal));
+                var sessionEndLocal = DateTime.SpecifyKind(date.AddHours(endHour), DateTimeKind.Unspecified);
+                var sessionEnd = new DateTimeOffset(sessionEndLocal, zone.GetUtcOffset(sessionEndLocal));
+                if (capacity > 0 && now < sessionEnd)
+                {
+                    slots.Add(pickupAt);
+                }
             }
         }
 

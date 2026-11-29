@@ -254,7 +254,11 @@ public class BookCopiesController : ControllerBase
     }
 
     [HttpGet("book-groups")]
-    public async Task<IActionResult> GetBookCopyGroups([FromQuery] string? search = null, [FromQuery] Guid? categoryId = null, [FromQuery] string? location = null, CancellationToken ct = default)
+    public async Task<IActionResult> GetBookCopyGroups(
+        [FromQuery] string? search = null,
+        [FromQuery] Guid? categoryId = null,
+        [FromQuery] string? location = null,
+        CancellationToken ct = default)
     {
         var selectedLocation = string.IsNullOrWhiteSpace(location) ? null : location.Trim();
         var query = _db.Books.AsNoTracking().Where(book => !book.IsDeleted);
@@ -272,6 +276,7 @@ public class BookCopiesController : ControllerBase
                 book.Id,
                 book.Title,
                 book.Code,
+                book.CoverImageUrl,
                 TotalCopies = book.Copies.Count(copy => !copy.IsDeleted),
                 OnShelfCopies = book.Copies.Count(copy => !copy.IsDeleted && copy.Location != null),
                 CopiesAtLocation = selectedLocation == null ? 0 : selectedLocation == "__warehouse__"

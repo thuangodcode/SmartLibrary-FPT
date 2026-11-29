@@ -77,6 +77,7 @@
 .book-pickup-step { margin: 24px 0 12px; color: #425449; font-size: 14px; font-weight: 750; }
 .book-pickup-date-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 9px; }
 .book-pickup-date { display: grid; min-height: 98px; justify-items: center; align-content: center; gap: 3px; border: 1px solid #dce5de; border-radius: 10px; background: #fff; color: #536159; cursor: pointer; }
+.book-pickup-date:disabled { opacity: .45; cursor: not-allowed; }
 .book-pickup-date span, .book-pickup-date small { font-size: 12px; }
 .book-pickup-date strong { color: #22392b; font-size: 23px; }
 .book-pickup-date.is-selected, .book-pickup-session.is-selected { border-color: #34714a; background: #eaf3ec; box-shadow: inset 0 0 0 1px #34714a; }
@@ -84,6 +85,7 @@
 .book-pickup-session { display: grid; min-height: 86px; align-content: center; gap: 7px; border: 1px solid #dce5de; border-radius: 10px; background: #fff; color: #263b2e; cursor: pointer; }
 .book-pickup-session strong { font-size: 15px; }
 .book-pickup-session span { color: #68766d; font-size: 13px; }
+.book-pickup-session small { color: #6b7b70; font-size: 11px; }
 .book-pickup-session:disabled { opacity: .45; cursor: not-allowed; }
 .book-pickup-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 30px; border-top: 1px solid #e8ede9; padding-top: 20px; color: #68766d; font-size: 13px; }
 .book-pickup-footer button { min-height: 46px; border: 0; border-radius: 7px; background: var(--detail-green); padding: 0 22px; color: #fff; font-weight: 750; cursor: pointer; }

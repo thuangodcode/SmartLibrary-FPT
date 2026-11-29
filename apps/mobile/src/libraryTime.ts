@@ -4,7 +4,7 @@ const localDate = (value: string) => new Date(value).toLocaleDateString('vi-VN',
 
 export function pickupSessionText(value?: string | null) {
   if (!value || Number.isNaN(new Date(value).getTime())) return '—';
-  return `${localDate(value)} · ${localHour(value) < 12 ? 'Buổi sáng (07:00–12:00)' : 'Buổi chiều (13:00–17:00)'}`;
+  return `${localDate(value)} · ${localHour(value) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}`;
 }
 
 export function dueDeadlineText(value?: string | null) {
