@@ -262,41 +262,63 @@ public class BookCopiesController : ControllerBase
         CancellationToken ct = default)
     {
         var selectedLocation = string.IsNullOrWhiteSpace(location) ? null : location.Trim();
+        var isWarehouseLocation = string.Equals(selectedLocation, "__warehouse__", StringComparison.Ordinal);
+        var locationValue = selectedLocation ?? string.Empty;
+        var selectedCategoryId = categoryId.GetValueOrDefault();
         var query = _db.Books.AsNoTracking().Where(book => !book.IsDeleted);
         if (categoryId.HasValue)
-            query = query.Where(book => book.Categories.Any(category => !category.IsDeleted && category.Id == categoryId.Value));
+            query = query.Where(book => book.Categories.Any(category => !category.IsDeleted && category.Id == selectedCategoryId));
         if (selectedLocation is not null)
         {
-            query = selectedLocation == "__warehouse__"
+            query = isWarehouseLocation
                 ? query.Where(book => book.Copies.Any(copy => !copy.IsDeleted && copy.Location == null && copy.IsAvailable && copy.Condition != BookCondition.Damaged && copy.Condition != BookCondition.Lost))
-                : query.Where(book => book.Copies.Any(copy => !copy.IsDeleted && copy.Location == selectedLocation));
+                : query.Where(book => book.Copies.Any(copy => !copy.IsDeleted && copy.Location == locationValue));
         }
-        var projected = query
-            .Select(book => new
-            {
-                book.Id,
-                book.Title,
-                book.Code,
-                book.CoverImageUrl,
-                TotalCopies = book.Copies.Count(copy => !copy.IsDeleted),
-                OnShelfCopies = book.Copies.Count(copy => !copy.IsDeleted && copy.Location != null),
-                CopiesAtLocation = selectedLocation == null ? 0 : selectedLocation == "__warehouse__"
-                    ? book.Copies.Count(copy => !copy.IsDeleted && copy.Location == null && copy.IsAvailable && copy.Condition != BookCondition.Damaged && copy.Condition != BookCondition.Lost)
-                    : book.Copies.Count(copy => !copy.IsDeleted && copy.Location == selectedLocation),
-                InWarehouseCopies = book.Copies.Count(copy => !copy.IsDeleted && copy.IsAvailable && copy.Location == null
-                    && copy.Condition != BookCondition.Damaged && copy.Condition != BookCondition.Lost),
-                UnavailableCopies = book.Copies.Count(copy => !copy.IsDeleted && (!copy.IsAvailable || copy.Condition == BookCondition.Damaged || copy.Condition == BookCondition.Lost))
-            });
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim().ToLower();
-            projected = projected.Where(book => book.Title.ToLower().Contains(term) || book.Code.ToLower().Contains(term));
+            query = query.Where(book => book.Title.ToLower().Contains(term) || book.Code.ToLower().Contains(term));
         }
-        var matchingBooks = projected.Where(book => book.TotalCopies > 0).OrderBy(book => book.Title);
-        var rows = limit.HasValue
-            ? await matchingBooks.Take(Math.Clamp(limit.Value, 1, 100)).ToListAsync(ct)
-            : await matchingBooks.ToListAsync(ct);
-        var bookIds = rows.Select(book => book.Id).ToArray();
+        var boundedLimit = limit.HasValue ? Math.Clamp(limit.GetValueOrDefault(), 1, 100) : (int?)null;
+        var booksQuery = query
+            .Where(book => book.Copies.Any(copy => !copy.IsDeleted))
+            .OrderBy(book => book.Title)
+            .Select(book => new { book.Id, book.Title, book.Code, book.CoverImageUrl });
+        var books = boundedLimit.HasValue
+            ? await booksQuery.Take(boundedLimit.GetValueOrDefault()).ToListAsync(ct)
+            : await booksQuery.ToListAsync(ct);
+        // Keep this as List<Guid>: EF's collection parameterizer on the current
+        // .NET runtime tries to evaluate array.Contains through ReadOnlySpan<Guid>.
+        var bookIds = books.Select(book => book.Id).ToList();
+        var copyStats = bookIds.Count == 0
+            ? new Dictionary<Guid, (int Total, int OnShelf, int InWarehouse, int Unavailable)>()
+            : (await _db.BookCopies.AsNoTracking()
+                .Where(copy => !copy.IsDeleted && bookIds.Contains(copy.BookId))
+                .GroupBy(copy => copy.BookId)
+                .Select(group => new
+                {
+                    BookId = group.Key,
+                    Total = group.Count(),
+                    OnShelf = group.Count(copy => copy.Location != null),
+                    InWarehouse = group.Count(copy => copy.IsAvailable && copy.Location == null
+                        && copy.Condition != BookCondition.Damaged && copy.Condition != BookCondition.Lost),
+                    Unavailable = group.Count(copy => !copy.IsAvailable || copy.Condition == BookCondition.Damaged || copy.Condition == BookCondition.Lost)
+                })
+                .ToListAsync(ct))
+                .ToDictionary(row => row.BookId, row => (row.Total, row.OnShelf, row.InWarehouse, row.Unavailable));
+        var locationCounts = new Dictionary<Guid, int>();
+        if (bookIds.Count > 0 && selectedLocation is not null)
+        {
+            var copiesAtLocation = _db.BookCopies.AsNoTracking()
+                .Where(copy => !copy.IsDeleted && bookIds.Contains(copy.BookId));
+            copiesAtLocation = isWarehouseLocation
+                ? copiesAtLocation.Where(copy => copy.Location == null && copy.IsAvailable
+                    && copy.Condition != BookCondition.Damaged && copy.Condition != BookCondition.Lost)
+                : copiesAtLocation.Where(copy => copy.Location == locationValue);
+            locationCounts = await copiesAtLocation.GroupBy(copy => copy.BookId)
+                .Select(group => new { BookId = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(row => row.BookId, row => row.Count, ct);
+        }
         var copyLocations = await _db.BookCopies.AsNoTracking()
             .Where(copy => !copy.IsDeleted && bookIds.Contains(copy.BookId) && copy.Location != null && copy.Location != "")
             .Select(copy => new { copy.BookId, Location = copy.Location! })
@@ -304,18 +326,22 @@ public class BookCopiesController : ControllerBase
             .ToListAsync(ct);
         var locationsByBook = copyLocations.GroupBy(copy => copy.BookId)
             .ToDictionary(group => group.Key, group => group.Select(copy => copy.Location).OrderBy(location => location).ToArray());
-        var result = rows.Select(book => new
+        var result = books.Select(book =>
         {
-            book.Id,
-            book.Title,
-            book.Code,
-            book.CoverImageUrl,
-            book.TotalCopies,
-            book.OnShelfCopies,
-            book.CopiesAtLocation,
-            book.InWarehouseCopies,
-            book.UnavailableCopies,
-            CopyLocations = locationsByBook.GetValueOrDefault(book.Id, [])
+            var stats = copyStats[book.Id];
+            return new
+            {
+                book.Id,
+                book.Title,
+                book.Code,
+                book.CoverImageUrl,
+                TotalCopies = stats.Total,
+                OnShelfCopies = stats.OnShelf,
+                CopiesAtLocation = locationCounts.GetValueOrDefault(book.Id),
+                InWarehouseCopies = stats.InWarehouse,
+                UnavailableCopies = stats.Unavailable,
+                CopyLocations = locationsByBook.GetValueOrDefault(book.Id, [])
+            };
         });
         return Ok(ApiResponse<object>.Ok(result));
     }
