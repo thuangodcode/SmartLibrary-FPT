@@ -40,6 +40,7 @@ public sealed class ReaderFavoritesController(AppDbContext db) : ControllerBase
                 TotalCopies = favorite.Book.TotalCopies,
                 AvailableCopies = favorite.Book.AvailableCopies,
                 AverageRating = favorite.Book.AverageRating,
+                BorrowCount = favorite.Book.BorrowCount,
                 AuthorNames = favorite.Book.Authors.Select(author => author.Name).ToList(),
                 CategoryNames = favorite.Book.Categories.Select(category => category.Name).ToList(),
                 CopyLocations = new List<string>(),

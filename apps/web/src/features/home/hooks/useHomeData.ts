@@ -25,7 +25,7 @@ export interface HomeBook {
   availableCopies: number;
   averageRating?: number;
   reviewCount?: number;
-  borrowCount?: number;
+  borrowCount?: number | null;
   authorNames: string[];
   categoryNames: string[];
   copyLocations?: string[];
