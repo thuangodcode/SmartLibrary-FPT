@@ -150,6 +150,15 @@ public class SearchTopicGuardTests
     }
 
     [Fact]
+    public void BookSearchIntent_KeepsNamedBooksWhenUserWantsToBorrowOrReserveThem()
+    {
+        SearchTopicGuard.IsBookSearch("Tôi muốn mượn sách Clean Code").Should().BeTrue();
+        SearchTopicGuard.IsPolicyQuestion("Tôi muốn mượn sách Clean Code").Should().BeFalse();
+        SearchTopicGuard.IsBookSearch("Đặt trước cuốn Python cơ bản").Should().BeTrue();
+        SearchTopicGuard.IsBookSearch("Tôi được mượn tối đa bao nhiêu cuốn?").Should().BeFalse();
+    }
+
+    [Fact]
     public void ForeignLanguageCategory_IsNotAVagueLanguageQuestion()
     {
         SearchTopicGuard.Parse("sách liên quan đến ngoại ngữ").NeedsClarification.Should().BeFalse();

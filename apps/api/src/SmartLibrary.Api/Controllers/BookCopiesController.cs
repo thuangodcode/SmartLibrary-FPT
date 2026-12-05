@@ -258,6 +258,7 @@ public class BookCopiesController : ControllerBase
         [FromQuery] string? search = null,
         [FromQuery] Guid? categoryId = null,
         [FromQuery] string? location = null,
+        [FromQuery] int? limit = null,
         CancellationToken ct = default)
     {
         var selectedLocation = string.IsNullOrWhiteSpace(location) ? null : location.Trim();
@@ -291,8 +292,32 @@ public class BookCopiesController : ControllerBase
             var term = search.Trim().ToLower();
             projected = projected.Where(book => book.Title.ToLower().Contains(term) || book.Code.ToLower().Contains(term));
         }
-        var rows = await projected.Where(book => book.TotalCopies > 0).OrderBy(book => book.Title).ToListAsync(ct);
-        return Ok(ApiResponse<object>.Ok(rows));
+        var matchingBooks = projected.Where(book => book.TotalCopies > 0).OrderBy(book => book.Title);
+        var rows = limit.HasValue
+            ? await matchingBooks.Take(Math.Clamp(limit.Value, 1, 100)).ToListAsync(ct)
+            : await matchingBooks.ToListAsync(ct);
+        var bookIds = rows.Select(book => book.Id).ToArray();
+        var copyLocations = await _db.BookCopies.AsNoTracking()
+            .Where(copy => !copy.IsDeleted && bookIds.Contains(copy.BookId) && copy.Location != null && copy.Location != "")
+            .Select(copy => new { copy.BookId, Location = copy.Location! })
+            .Distinct()
+            .ToListAsync(ct);
+        var locationsByBook = copyLocations.GroupBy(copy => copy.BookId)
+            .ToDictionary(group => group.Key, group => group.Select(copy => copy.Location).OrderBy(location => location).ToArray());
+        var result = rows.Select(book => new
+        {
+            book.Id,
+            book.Title,
+            book.Code,
+            book.CoverImageUrl,
+            book.TotalCopies,
+            book.OnShelfCopies,
+            book.CopiesAtLocation,
+            book.InWarehouseCopies,
+            book.UnavailableCopies,
+            CopyLocations = locationsByBook.GetValueOrDefault(book.Id, [])
+        });
+        return Ok(ApiResponse<object>.Ok(result));
     }
 
     [HttpGet("sorting/books")]

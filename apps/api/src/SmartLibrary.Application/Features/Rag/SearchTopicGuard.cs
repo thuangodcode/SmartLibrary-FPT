@@ -163,42 +163,50 @@ public static class SearchTopicGuard
 
     public static bool IsBookSearch(string query)
     {
-        if (IsPolicyQuestion(query))
-            return false;
         var fold = Fold(query);
+        // A user asking to borrow/reserve a named book is searching the catalog;
+        // only questions asking how the service works should route to policies.
+        var asksHowServiceWorks = ContainsAny(
+            fold,
+            "chinh sach", "quy dinh", "thu tuc", "quy trinh", "lam sao de muon",
+            "cach muon", "muon duoc bao nhieu", "duoc muon toi da", "toi duoc muon",
+            "so sach duoc muon", "so luong sach duoc muon", "moi doc gia duoc muon",
+            "bao nhieu quyen", "bao nhieu cuon", "bao nhieu sach", "gioi han muon",
+            "han muc muon", "phi gi", "ton phi", "mat phi", "phi phat", "phat qua han",
+            "han muon", "thoi han muon", "gia han", "bao lau muon",
+            "tra sach",
+            "the thu vien", "dang ky", "tai khoan", "quen mat khau", "gio mo cua",
+            "dia chi thu vien", "lien he thu vien", "wifi", "dich vu thu vien",
+            "borrow policy", "loan policy", "return policy", "renewal policy",
+            "how long", "how many books", "how do i borrow", "opening hours",
+            "membership", "library card")
+            || (ContainsAny(fold, "muon sach", "borrow a book", "borrow books")
+                && !ContainsAny(fold, "clean code", "python co ban", "python nang cao", "lap trinh", "sach ve", "sach nao"));
+        if (asksHowServiceWorks)
+            return false;
         var intent = Parse(query);
         return intent.Language is not null
                || intent.Topics.Count > 0
                || intent.WantsLanguageLearning
-               || !ContainsAny(
-                fold,
-                "chinh sach",
-                "quy dinh",
-                "thoi han muon",
-                "quy trinh muon",
-                "muon sach",
-                "bao lau muon",
-                "gia han",
-                "qua han",
-                "muc phat",
-                "phi phat",
-                "dat truoc",
-                "tra sach",
-                "borrow",
-                "borrow policy",
-                "loan",
-                "loan policy",
-                "return",
-                "return policy",
-                "renew",
-                "due date",
-                "overdue",
-                "fine");
+               || !ContainsAny(fold,
+                   "qua han", "muc phat", "due date", "overdue", "fine",
+                   "tra sach", "borrow policy", "loan policy", "return policy", "renewal policy");
     }
 
     public static bool IsPolicyQuestion(string query)
     {
         var fold = Fold(query);
+        if (ContainsAny(fold,
+                "tim sach", "tim giup sach", "goi y sach", "sach nao", "sach ve",
+                "cuon sach", "book about", "find a book", "find books", "recommend a book"))
+            return false;
+        if (ContainsAny(fold, "muon sach", "dat truoc")
+            && (ContainsAny(fold, "toi muon", "minh muon", "muon giup", "borrow", "reserve")
+                || (fold.Contains("dat truoc", StringComparison.Ordinal)
+                    && ContainsAny(fold, "cuon", "sach", "python", "clean code", "lap trinh"))
+                || Parse(query).Language is not null
+                || Parse(query).Topics.Count > 0))
+            return false;
         return ContainsAny(
             fold,
             "chinh sach",

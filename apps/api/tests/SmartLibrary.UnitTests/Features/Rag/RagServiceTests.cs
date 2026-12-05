@@ -667,6 +667,40 @@ public class RagServiceTests
     }
 
     [Fact]
+    public async Task AskAsync_MultiIntentSearchKeepsOneResultPerRequestedTopic()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.CountAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _gemini.Setup(item => item.EmbedAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([0.1f]);
+        var responseNoi = new List<RagSearchHit>
+        {
+            Hit("Python nâng cao", "Python programming", 0.84),
+            Hit("Clean Code", "Programming software development", 0.80)
+        };
+        var responseMath = new List<RagSearchHit>
+        {
+            Hit("Discrete Mathematics", "Discrete math, logic and proofs", 0.76)
+        };
+        _documents.SetupSequence(item => item.SearchAsync(
+                It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<RagSearchHit>)responseNoi)
+            .ReturnsAsync((IReadOnlyList<RagSearchHit>)responseMath);
+        _documents.Setup(item => item.SearchCatalogAsync(
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<RagSearchHit>());
+
+        var result = await _sut.AskAsync(
+            "Python nâng cao, discrete", "Reader");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Sources.Select(source => source.Title).Should()
+            .Contain("Python nâng cao").And.Contain("Discrete Mathematics");
+    }
+
+    [Fact]
     public async Task ReindexAsync_WhenLibrarian_ReturnsForbidden()
     {
         var result = await _sut.ReindexAsync("Librarian");
