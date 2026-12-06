@@ -1013,7 +1013,15 @@ const LibrarianCopiesPage: React.FC = () => {
                 </article>)}
                 {!sortingDetails.copies.length && <div className="lib-copies-empty"><Check size={30} /><strong>Không còn bản sao trong kho cần sắp xếp</strong></div>}
               </div>
-            </> : null}
+            </> : (
+              <div className="lib-copies-empty">
+                <Boxes size={30} />
+                <strong>Không tải được chi tiết đầu sách trong kho</strong>
+                <button type="button" className="lib-copies-back-books" onClick={() => { setSortingBookId(''); setSortingDetails(null); setSortingSelected([]); setSortingDestinations({}); }}>
+                  <ChevronLeft size={16} /> Quay lại danh sách kho
+                </button>
+              </div>
+            )}
           </div>
         ) : selectedShelf ? (
           <div className="lib-copies-shelf-detail">
