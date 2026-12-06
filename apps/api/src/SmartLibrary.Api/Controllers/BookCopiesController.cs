@@ -387,11 +387,15 @@ public class BookCopiesController : ControllerBase
         var book = await _db.Books.AsNoTracking().Where(item => item.Id == bookId && !item.IsDeleted)
             .Select(item => new { item.Id, item.Title, item.Code, CategoryIds = item.Categories.Where(category => !category.IsDeleted).Select(category => category.Id).ToArray(), Categories = item.Categories.Where(category => !category.IsDeleted).Select(category => category.Name).ToArray() }).FirstOrDefaultAsync(ct);
         if (book is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy đầu sách."));
-        var suggestedLocations = await _db.StorageShelfCategories.AsNoTracking()
-            .Where(assignment => book.CategoryIds.Contains(assignment.CategoryId))
-            .Join(_db.StorageShelves.AsNoTracking().Where(shelf => !shelf.IsDeleted), assignment => assignment.ShelfId, shelf => shelf.Id,
-                (assignment, shelf) => new { shelf.Name, shelf.Capacity })
-            .ToListAsync(ct);
+        // Materialize as List<Guid> so EF Core translates Contains() cleanly on .NET 10 (avoids ReadOnlySpan<Guid> overload).
+        var bookCategoryIds = book.CategoryIds.ToList();
+        var suggestedLocations = bookCategoryIds.Count == 0
+            ? []
+            : await _db.StorageShelfCategories.AsNoTracking()
+                .Where(assignment => bookCategoryIds.Contains(assignment.CategoryId))
+                .Join(_db.StorageShelves.AsNoTracking().Where(shelf => !shelf.IsDeleted), assignment => assignment.ShelfId, shelf => shelf.Id,
+                    (assignment, shelf) => new { shelf.Name, shelf.Capacity })
+                .ToListAsync(ct);
         var onShelfCopies = await _db.BookCopies.CountAsync(copy => copy.BookId == bookId && !copy.IsDeleted && copy.Location != null, ct);
         var copies = await _db.BookCopies.AsNoTracking()
             .Where(copy => copy.BookId == bookId && !copy.IsDeleted && copy.IsAvailable && copy.Location == null
@@ -429,14 +433,16 @@ public class BookCopiesController : ControllerBase
         var shelfName = name!;
         if (await _db.StorageShelves.AnyAsync(shelf => !shelf.IsDeleted && shelf.Name.ToLower() == shelfName.ToLower(), ct))
             return Conflict(ApiResponse<object>.Fail("Tên kệ này đã được sử dụng."));
-        var categoryIds = request.CategoryIds?.Distinct().ToArray() ?? [];
-        if (categoryIds.Length > 0 && await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct) != categoryIds.Length)
+        var categoryIds = request.CategoryIds?.Distinct().ToList() ?? [];
+        if (categoryIds.Count > 0 && await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct) != categoryIds.Count)
             return BadRequest(ApiResponse<object>.Fail("Một hoặc nhiều danh mục không còn hợp lệ."));
         var shelf = new StorageShelf { Id = Guid.NewGuid(), Name = shelfName, Capacity = request.Capacity };
         _db.StorageShelves.Add(shelf);
         _db.StorageShelfCategories.AddRange(categoryIds.Select(categoryId => new StorageShelfCategory { ShelfId = shelf.Id, CategoryId = categoryId }));
         await _db.SaveChangesAsync(ct);
-        var categories = await _db.Categories.Where(category => categoryIds.Contains(category.Id)).Select(category => category.Name).ToArrayAsync(ct);
+        var categories = categoryIds.Count == 0
+            ? []
+            : await _db.Categories.Where(category => categoryIds.Contains(category.Id)).Select(category => category.Name).ToArrayAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { shelf.Id, shelf.Name, shelf.Capacity, categoryIds, categories, copyCount = 0, availableCapacity = shelf.Capacity }));
     }
 
@@ -455,11 +461,11 @@ public class BookCopiesController : ControllerBase
         var occupied = await _db.BookCopies.CountAsync(copy => !copy.IsDeleted && copy.Location == shelf.Name, ct);
         if (request.Capacity < occupied)
             return Conflict(ApiResponse<object>.Fail($"Kệ đang có {occupied} bản sao; sức chứa mới không thể thấp hơn số này."));
-        var categoryIds = request.CategoryIds?.Distinct().ToArray() ?? [];
-        if (categoryIds.Length > 0)
+        var categoryIds = request.CategoryIds?.Distinct().ToList() ?? [];
+        if (categoryIds.Count > 0)
         {
             var validCategoryCount = await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct);
-            if (validCategoryCount != categoryIds.Length)
+            if (validCategoryCount != categoryIds.Count)
                 return BadRequest(ApiResponse<object>.Fail("Một hoặc nhiều danh mục không còn hợp lệ."));
         }
         var currentShelfCategories = await _db.StorageShelfCategories.Where(item => item.ShelfId == shelf.Id).ToListAsync(ct);
@@ -472,7 +478,9 @@ public class BookCopiesController : ControllerBase
             .ExecuteUpdateAsync(update => update.SetProperty(copy => copy.Location, shelfName), ct);
         await _db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        var categoryNames = await _db.Categories.Where(category => categoryIds.Contains(category.Id)).Select(category => category.Name).ToArrayAsync(ct);
+        var categoryNames = categoryIds.Count == 0
+            ? []
+            : await _db.Categories.Where(category => categoryIds.Contains(category.Id)).Select(category => category.Name).ToArrayAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { shelf.Id, shelf.Name, shelf.Capacity, categoryIds, categories = categoryNames, copyCount = occupied, availableCapacity = shelf.Capacity - occupied }));
     }
 
@@ -524,14 +532,20 @@ public class BookCopiesController : ControllerBase
         if (targetNames.Any(name => !shelves.Any(shelf => shelf.Name == name)) ||
             sourceNames.Where(name => !string.IsNullOrWhiteSpace(name)).Any(name => !shelves.Any(shelf => shelf.Name == name)))
             return BadRequest(ApiResponse<object>.Fail("Một hoặc nhiều kệ nguồn hoặc kệ đích không còn hoạt động."));
-        var categoryIdsByBook = await _db.Books.AsNoTracking()
-            .Where(book => copies.Select(copy => copy.BookId).Distinct().Contains(book.Id))
-            .Select(book => new { book.Id, CategoryIds = book.Categories.Where(category => !category.IsDeleted).Select(category => category.Id).ToArray() })
-            .ToDictionaryAsync(book => book.Id, book => book.CategoryIds, ct);
-        var shelfCategoryIds = await _db.StorageShelfCategories.AsNoTracking()
-            .Where(item => shelves.Select(shelf => shelf.Id).Contains(item.ShelfId))
-            .GroupBy(item => item.ShelfId)
-            .ToDictionaryAsync(group => group.Key, group => group.Select(item => item.CategoryId).ToArray(), ct);
+        var transferBookIds = copies.Select(copy => copy.BookId).Distinct().ToList();
+        var categoryIdsByBook = transferBookIds.Count == 0
+            ? new Dictionary<Guid, Guid[]>()
+            : await _db.Books.AsNoTracking()
+                .Where(book => transferBookIds.Contains(book.Id))
+                .Select(book => new { book.Id, CategoryIds = book.Categories.Where(category => !category.IsDeleted).Select(category => category.Id).ToArray() })
+                .ToDictionaryAsync(book => book.Id, book => book.CategoryIds, ct);
+        var transferShelfIds = shelves.Select(shelf => shelf.Id).ToList();
+        var shelfCategoryIds = transferShelfIds.Count == 0
+            ? new Dictionary<Guid, Guid[]>()
+            : await _db.StorageShelfCategories.AsNoTracking()
+                .Where(item => transferShelfIds.Contains(item.ShelfId))
+                .GroupBy(item => item.ShelfId)
+                .ToDictionaryAsync(group => group.Key, group => group.Select(item => item.CategoryId).ToArray(), ct);
         foreach (var copy in copies.Where(copy => !string.IsNullOrWhiteSpace(assignments[copy.Id])))
         {
             var shelf = shelves.First(item => item.Name == assignments[copy.Id]);
