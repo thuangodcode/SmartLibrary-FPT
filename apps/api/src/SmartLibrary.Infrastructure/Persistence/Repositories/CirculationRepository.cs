@@ -282,12 +282,16 @@ public class CirculationRepository : ICirculationRepository
         var times = pickupTimesUtc.Distinct().ToArray();
         if (times.Length == 0) return new Dictionary<DateTime, int>();
 
-        return await _db.BorrowRecords.AsNoTracking()
-            .Where(x => x.PickupAt.HasValue && times.Contains(x.PickupAt.Value)
-                && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
-            .GroupBy(x => x.PickupAt!.Value)
-            .Select(group => new { PickupAt = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(x => x.PickupAt, x => x.Count, ct);
+        var counts = new Dictionary<DateTime, int>();
+        foreach (var pickupAtUtc in times)
+        {
+            var count = await _db.BorrowRecords.AsNoTracking()
+                .CountAsync(x => x.PickupAt == pickupAtUtc
+                    && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved), ct);
+            counts[pickupAtUtc] = count;
+        }
+
+        return counts;
     }
 
     public Task LockReservationBookAsync(Guid bookId, CancellationToken ct)
@@ -311,13 +315,29 @@ public class CirculationRepository : ICirculationRepository
 
     public async Task<IReadOnlyList<Guid>> GetExpiredPickupRequestIdsAsync(
         DateTime expiredBeforeUtc, int limit, CancellationToken ct)
-        => await _db.BorrowRecords.AsNoTracking()
-            .Where(x => x.PickupAt.HasValue && x.PickupAt.Value <= expiredBeforeUtc
+    {
+        if (limit <= 0) return Array.Empty<Guid>();
+
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+        var utcCutoff = new DateTimeOffset(DateTime.SpecifyKind(expiredBeforeUtc, DateTimeKind.Utc));
+        var localCutoff = TimeZoneInfo.ConvertTime(utcCutoff, zone).DateTime.AddMinutes(-30);
+        var date = localCutoff.Date;
+        var latestExpiredPickupAtLocal = localCutoff.TimeOfDay >= TimeSpan.FromHours(17)
+            ? date.AddHours(13)
+            : localCutoff.TimeOfDay >= TimeSpan.FromHours(12)
+                ? date.AddHours(8)
+                : date.AddDays(-1).AddHours(13);
+        var latestExpiredPickupAt = TimeZoneInfo.ConvertTimeToUtc(latestExpiredPickupAtLocal, zone);
+
+        return await _db.BorrowRecords.AsNoTracking()
+            .Where(x => x.PickupAt.HasValue && x.PickupAt.Value <= latestExpiredPickupAt
                 && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
             .OrderBy(x => x.PickupAt)
             .Select(x => x.Id)
             .Take(limit)
             .ToListAsync(ct);
+    }
 
     public Task LockBorrowRequestAsync(Guid loanId, CancellationToken ct)
         => _db.Database.ExecuteSqlInterpolatedAsync(
