@@ -469,7 +469,7 @@ public class CirculationService
             {
                 if (!await _repository.TryClaimCopyAsync(loan.BookCopyId, ct))
                     return Result<CirculationLoanDto>.Failure("Bản sao vừa được người khác mượn hoặc không còn sẵn sàng.");
-                MarkBorrowed(loan.BookCopy);
+                loan.BookCopy.IsAvailable = false;
             }
 
             var acceptedAt = DateTime.UtcNow;
@@ -532,6 +532,7 @@ public class CirculationService
             loan.Status = BorrowStatus.Borrowed;
             loan.LibrarianId = librarianId == Guid.Empty ? loan.LibrarianId : librarianId;
             loan.BorrowDate = now;
+            MarkBorrowed(loan.BookCopy);
             var isMorning = loan.PickupAt.HasValue
                 ? CirculationRules.IsMorning(loan.PickupAt.Value)
                 : CirculationRules.IsMorning(now);
@@ -566,10 +567,12 @@ public class CirculationService
             if (loan.BookCopy is not null)
                 SetCopyAvailability(loan.BookCopy, loan.BookCopy.Condition, loan.BookCopy.Condition is not (BookCondition.Damaged or BookCondition.Lost));
             await NotifyAsync(loan.ReaderId, "Yêu cầu mượn bị từ chối",
-                $"Thủ thư đã từ chối yêu cầu mượn “{loan.BookCopy?.Book?.Title}”. Bản sao đã được trả về kho.", "borrow", ct, entityId: loan.Id);
+                $"Thủ thư đã từ chối yêu cầu mượn “{loan.BookCopy?.Book?.Title}”. Bản sao đã được bỏ giữ; vị trí sách được giữ nguyên.", "borrow", ct, entityId: loan.Id);
             await _unitOfWork.SaveChangesAsync(ct);
             if (loan.BookCopy is not null)
             {
+                var settings = await _repository.GetSettingsAsync(ct);
+                await ReadyNextReservationAsync(loan.BookCopy.BookId, settings, ct);
                 await _repository.NotifyShelfRestockIfNeededAsync(loan.BookCopy.BookId, loan.BookCopy.Book?.Title, ct);
                 await _unitOfWork.SaveChangesAsync(ct);
             }
@@ -1150,7 +1153,7 @@ public class CirculationService
                 if (loan.BookCopy is not null)
                     SetCopyAvailability(loan.BookCopy, loan.BookCopy.Condition, loan.BookCopy.Condition is not (BookCondition.Damaged or BookCondition.Lost));
                 await NotifyAsync(loan.ReaderId, "Yêu cầu mượn đã hết hạn",
-                    $"Yêu cầu nhận “{loan.BookCopy?.Book?.Title}” đã tự hủy vì bạn không đến trong buổi hẹn. Bản sao đã được trả về kho.",
+                    $"Yêu cầu nhận “{loan.BookCopy?.Book?.Title}” đã tự hủy vì bạn không đến trong buổi hẹn. Bản sao đã được bỏ giữ; vị trí sách được giữ nguyên.",
                     "borrow", ct, entityId: loan.Id);
                 await _unitOfWork.SaveChangesAsync(ct);
                 if (loan.BookCopy is not null)
@@ -1459,7 +1462,8 @@ public class CirculationService
             if (!await _repository.TryClaimCopyAsync(copy!.Id, ct))
                 return Result<CirculationLoanDto>.Failure("Bản sao vừa được độc giả khác đặt. Vui lòng thử lại.");
 
-            MarkBorrowed(copy);
+            // A request holds the copy on its shelf; only physical handoff removes it.
+            copy.IsAvailable = false;
             var isMorning = CirculationRules.IsMorning(pickupAt.UtcDateTime);
             var borrowDays = CirculationRules.BorrowDays(currentSettings, copy.Book?.Language);
             var expectedDueDate = borrowDays > 0 ? CirculationRules.CalculateDueDate(pickupAt.UtcDateTime, borrowDays, isMorning) : (DateTime?)null;

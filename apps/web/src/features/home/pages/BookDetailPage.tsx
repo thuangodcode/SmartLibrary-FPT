@@ -120,6 +120,7 @@ const BookDetailPage = () => {
     const handleReservationReady = (event: Event) => {
       const payload = (event as CustomEvent<{ bookId?: string }>).detail;
       if (payload?.bookId !== bookId) return;
+      setPickupSlotsVersion((version) => version + 1);
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
         queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] }),
@@ -135,6 +136,8 @@ const BookDetailPage = () => {
     const loadPickupSlots = async () => {
       setLoadingPickupSlots(true);
       setPickupSlotsError(null);
+      setPickupSlots([]);
+      setSelectedPickupAt('');
       try {
         const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/pickup-slots`, {
           headers: { Authorization: ['Bearer', accessToken].join(' ') },
@@ -373,7 +376,10 @@ const BookDetailPage = () => {
                       <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
                       <ArrowRight size={17} />
                     </button>
-                    {pickupSlotsError && <p className="book-detail-pickup-error" role="alert">{pickupSlotsError}</p>}
+                    {pickupSlotsError && <div className="book-detail-pickup-error" role="alert">
+                      <p>Không tải được lịch nhận sách. Vui lòng thử lại.</p>
+                      <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupSlotsVersion((version) => version + 1)}>Tải lại lịch nhận</button>
+                    </div>}
                     <p className="book-detail-pickup-note">Thời gian nhận sách: 08:00–12:00 và 13:00–17:00 · Có thể đặt lịch nhận trong tối đa 2 ngày tới. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
                   </>
                 )}
