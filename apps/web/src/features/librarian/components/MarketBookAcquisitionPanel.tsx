@@ -269,7 +269,10 @@ export default function MarketBookAcquisitionPanel({
             <div><strong>{analysis.sourceCount}</strong><span>Nguồn có dữ liệu</span></div>
             <div><strong>{analysis.importedRecordCount}</strong><span>Bản ghi thị trường</span></div>
           </div>
-          <p className="market-acquisition-summary">{analysis.summary}</p>
+          <details className="market-acquisition-summary">
+            <summary><Sparkles size={15} /> Tóm tắt phân tích AI <span>Xem nội dung</span></summary>
+            <p>{analysis.summary}</p>
+          </details>
           <p className="market-acquisition-scoring">
             Điểm phù hợp dựa trên dữ liệu nguồn hiện có: {analysis.scoringCriteria.map((criterion) => `${criterion.name} ${criterion.weight}%`).join(' · ')}. Điểm này không phải thứ hạng bán chạy. Qwen đánh giá snippet tìm kiếm và mức liên quan danh mục.
           </p>
@@ -306,7 +309,7 @@ function MarketBookCard({ book, saved, onToggleSaved }: { book: MarketBookSugges
     <article className="market-book-card">
       <div className="market-book-cover">
         {book.coverImageUrl ? <img src={book.coverImageUrl} alt={`Bìa ${book.title}`} loading="lazy" /> : <div>Chưa có ảnh bìa</div>}
-        <span>{book.score.toFixed(1)} điểm</span>
+        <span>{book.confidence > 0 ? `${book.score.toFixed(1)} điểm` : 'Chưa đủ dữ liệu'}</span>
       </div>
       <div className="market-book-body">
         <div className="market-book-badges"><span>{book.category}</span><strong>{book.priority}</strong></div>
@@ -328,9 +331,14 @@ function MarketBookCard({ book, saved, onToggleSaved }: { book: MarketBookSugges
             </a>
           ))}
         </div>
-        {book.sources.filter((source) => source.evidenceSnippet).map((source) => (
-          <p className="market-book-reason" key={`evidence-${source.sourceUrl}`}><b>{source.sourceName}:</b> {source.evidenceSnippet}</p>
-        ))}
+        {book.sources.filter((source) => source.evidenceSnippet).length > 0 && (
+          <details className="market-book-evidence">
+            <summary>Xem bằng chứng từ nguồn ({book.sources.filter((source) => source.evidenceSnippet).length})</summary>
+            {book.sources.filter((source) => source.evidenceSnippet).map((source) => (
+              <p key={`evidence-${source.sourceUrl}`}><b>{source.sourceName}:</b> {source.evidenceSnippet}</p>
+            ))}
+          </details>
+        )}
         <div className="market-book-card-actions">
           <button type="button" className={`ai-btn${saved ? ' is-saved' : ''}`} onClick={onToggleSaved}>
             <Bookmark size={14} /> {saved ? 'Đã lưu muốn nhập' : 'Lưu muốn nhập'}
