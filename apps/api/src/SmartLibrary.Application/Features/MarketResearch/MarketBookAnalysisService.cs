@@ -247,7 +247,13 @@ public sealed class MarketBookAnalysisService
     {
         try
         {
-            var sources = searchRows.Select(row => new { row.Title, row.SourceUrl, row.EvidenceSnippet, row.PublishedYear }).ToList();
+            var sources = searchRows.Take(40).Select(row => new
+            {
+                row.Title,
+                row.SourceUrl,
+                EvidenceSnippet = row.EvidenceSnippet is { Length: > 1200 } snippet ? snippet[..1200] : row.EvidenceSnippet,
+                row.PublishedYear
+            }).ToList();
             var sourceJson = JsonSerializer.Serialize(sources);
             var prompt = $"""
             Trích xuất các ĐẦU SÁCH cụ thể được nhắc đến trong kết quả tìm kiếm web bên dưới.
@@ -255,7 +261,8 @@ public sealed class MarketBookAnalysisService
             Bỏ qua bài có ngày cũ hơn 2 tháng; nếu không xác định được ngày thì chỉ giữ nếu tiêu đề/nội dung thể hiện rõ là xu hướng hiện tại.
             Không xem tiêu đề bài báo là tên sách. Không bịa tên, tác giả, ISBN, số bán, ngày hoặc nguồn.
             Chỉ trả JSON array thuần gồm object có các trường title, author (hoặc null), reason (bằng chứng ngắn từ snippet), sourceUrl (URL chính xác từ kết quả).
-            Chỉ dùng sourceUrl tồn tại nguyên văn trong dữ liệu đầu vào. Tối đa 20 sách, liên quan trực tiếp danh mục.
+            Nếu một đầu sách xuất hiện ở nhiều URL, trả một object cho từng URL để hệ thống đếm được số website độc lập.
+            Chỉ dùng sourceUrl tồn tại nguyên văn trong dữ liệu đầu vào. Tối đa 20 đầu sách và 40 bản ghi sách-nguồn, liên quan trực tiếp danh mục.
             Nếu không tìm thấy tên sách cụ thể, trả [].
 
             KẾT QUẢ TÌM KIẾM:
@@ -268,7 +275,7 @@ public sealed class MarketBookAnalysisService
             using var document = JsonDocument.Parse(response[jsonStart..(jsonEnd + 1)]);
             var allowedSources = searchRows.ToDictionary(row => row.SourceUrl, StringComparer.OrdinalIgnoreCase);
             var output = new List<MarketBookMarketRecord>();
-            foreach (var candidate in document.RootElement.EnumerateArray().Take(20))
+            foreach (var candidate in document.RootElement.EnumerateArray().Take(40))
             {
                 var title = JsonString(candidate, "title");
                 var sourceUrl = JsonString(candidate, "sourceUrl");
@@ -305,7 +312,7 @@ public sealed class MarketBookAnalysisService
         DateTimeOffset importedAt)
     {
         var distinctSources = records
-            .GroupBy(row => row.SourceName, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(SourceIdentity, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
                 var latest = group.OrderByDescending(row => row.CapturedAt).First();
@@ -333,7 +340,7 @@ public sealed class MarketBookAnalysisService
             : Math.Round(metrics.Sum(metric => metric.Weight * (decimal)metric.Score) / totalWeight, 1);
         var sourceReferences = distinctSources.Select(row => new MarketBookSourceReference
         {
-            SourceName = row.SourceName,
+            SourceName = DisplaySourceName(row),
             SourceUrl = row.SourceUrl,
             CapturedAt = row.CapturedAt,
             ImportedAt = importedAt,
@@ -372,7 +379,7 @@ public sealed class MarketBookAnalysisService
         if (latest.ReadCount is long read) reasons.Add($"{read:N0} lượt đọc");
         else if (latest.ViewCount is long views) reasons.Add($"{views:N0} lượt xem");
         if (weightedRating.HasValue) reasons.Add($"đánh giá công khai {weightedRating:0.0}/5 từ {ratingCount:N0} lượt đánh giá");
-        reasons.Add($"metadata được tìm thấy ở {distinctSources.Count} nguồn sách công khai");
+        reasons.Add($"đối chiếu được từ {distinctSources.Count} nguồn công khai");
         if (!weightedRating.HasValue) reasons.Add("nguồn không có đánh giá công khai đủ để xếp hạng");
 
         return new MarketBookSuggestion
@@ -391,7 +398,7 @@ public sealed class MarketBookAnalysisService
             AverageRating = weightedRating,
             RatingCount = ratingCount > 0 ? ratingCount : null,
             BestRank = null,
-            SourceCount = distinctSources.Count,
+            SourceCount = distinctSources.Count(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)),
             Score = score,
             Confidence = Math.Round(totalWeight, 0),
             Priority = priority,
@@ -413,12 +420,31 @@ public sealed class MarketBookAnalysisService
             {
                 SourceName = name,
                 Status = all.Count == 0 ? "Chưa có dữ liệu" : filtered.Count == 0 ? "Không có sách trong danh mục" : "Đã nhập dữ liệu",
+                ResultCount = name.Equals("SearXNG", StringComparison.OrdinalIgnoreCase) ? all.Count : 0,
                 BookCount = filtered.Select(BookIdentity).Distinct(StringComparer.Ordinal).Count(),
                 LastCapturedAt = all.Where(row => row.CapturedAt.HasValue).Select(row => row.CapturedAt).Max(),
                 LastImportedAt = all.Count > 0 ? importedAt : null,
-                IsAutomaticConnection = automaticSources.Contains(name) && filtered.Count > 0
+                IsAutomaticConnection = automaticSources.Contains(name) && all.Count > 0
             };
         }).ToList();
+
+    private static string SourceIdentity(MarketBookMarketRecord row)
+    {
+        if (!row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase))
+            return row.SourceName;
+        if (!Uri.TryCreate(row.SourceUrl, UriKind.Absolute, out var uri))
+            return $"SearXNG|{row.SourceUrl}";
+        var host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        return $"SearXNG|{host}";
+    }
+
+    private static string DisplaySourceName(MarketBookMarketRecord row)
+    {
+        if (!row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)
+            || !Uri.TryCreate(row.SourceUrl, UriKind.Absolute, out var uri))
+            return row.SourceName;
+        return uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+    }
 
     private static string? ValidateRecord(MarketBookMarketRecord row)
     {

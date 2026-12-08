@@ -223,7 +223,13 @@ export default function MarketBookAcquisitionPanel({
             <div className="market-source-status" key={name}>
               <strong>{name}</strong>
               <span className={source?.isAutomaticConnection ? 'is-imported' : ''}>
-                {source?.isAutomaticConnection ? `Đã kết nối tự động · ${source.bookCount} sách` : source?.bookCount ? `Đã nhập CSV · ${source.bookCount} sách` : 'Chưa có dữ liệu'}
+                {name === 'SearXNG' && source?.resultCount
+                  ? `${source.resultCount} kết quả web · ${source.bookCount} đầu sách nhận diện`
+                  : source?.isAutomaticConnection
+                    ? `Đã kết nối tự động · ${source.bookCount} sách`
+                    : source?.bookCount
+                      ? `Đã nhập CSV · ${source.bookCount} sách`
+                      : 'Chưa có dữ liệu'}
               </span>
               {source?.lastCapturedAt && <small>Ghi nhận dữ liệu {formatDate(source.lastCapturedAt)}</small>}
               {source?.lastImportedAt && <small>Nhập dữ liệu {formatDate(source.lastImportedAt)}</small>}
@@ -234,7 +240,7 @@ export default function MarketBookAcquisitionPanel({
       </div>
 
       <p className="market-acquisition-notice">
-        SearXNG tìm bài viết và trang bán chạy gần đây theo danh mục; Google Books/Open Library bổ sung metadata và ISBN. AI đang cấu hình phân tích bằng chứng, loại bài cũ hơn 2 tháng và bỏ sách đã có trong thư viện. Kết quả tìm kiếm không đảm bảo số liệu bán chính thức. CSV là phương án dự phòng.
+        SearXNG tìm xu hướng theo danh mục trên Tiki, Fahasa, Nhà sách Phương Nam, Waka và các website liên quan. {status.provider === 'ollama' ? 'Ollama' : status.provider} phân tích nội dung cùng URL nguồn; Google Books/Open Library bổ sung metadata và ISBN. Sách trùng được gộp, vẫn giữ từng website và thời điểm ghi nhận. Kết quả tìm kiếm không thay thế số liệu bán chính thức; sách đã có trong thư viện sẽ bị loại.
       </p>
 
       <div className="market-acquisition-import">

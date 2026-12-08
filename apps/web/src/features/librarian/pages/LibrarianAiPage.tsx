@@ -31,7 +31,6 @@ import {
   type RagSource,
 } from '../../ai/aiApi';
 import AiProviderKeyForm from '../../ai/components/AiProviderKeyForm';
-import MarketBookAcquisitionPanel from '../components/MarketBookAcquisitionPanel';
 import '../../admin/pages/AdminAiSettingsPage.css';
 import './LibrarianAiPage.css';
 
@@ -257,8 +256,6 @@ const LibrarianAiPage = () => {
                 <AiProviderKeyForm accessToken={accessToken} status={status} onStatus={applyStatus} />
               )}
             </div>
-
-            {accessToken && status && <MarketBookAcquisitionPanel accessToken={accessToken} status={status} />}
 
             <section className="ai-biz-card ai-biz-search-panel">
               <h2><Search size={16} /> Tìm kiếm ngữ nghĩa</h2>

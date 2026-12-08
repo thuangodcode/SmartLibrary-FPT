@@ -144,6 +144,7 @@ export interface MarketBookSuggestion {
 export interface MarketBookSourceStatus {
   sourceName: string;
   status: string;
+  resultCount: number;
   bookCount: number;
   lastCapturedAt: string | null;
   lastImportedAt: string | null;

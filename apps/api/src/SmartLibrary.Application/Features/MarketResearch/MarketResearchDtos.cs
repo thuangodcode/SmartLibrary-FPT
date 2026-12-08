@@ -72,6 +72,7 @@ public sealed class MarketBookSourceStatus
 {
     public string SourceName { get; set; } = string.Empty;
     public string Status { get; set; } = "Chưa có dữ liệu";
+    public int ResultCount { get; set; }
     public int BookCount { get; set; }
     public DateTimeOffset? LastCapturedAt { get; set; }
     public DateTimeOffset? LastImportedAt { get; set; }

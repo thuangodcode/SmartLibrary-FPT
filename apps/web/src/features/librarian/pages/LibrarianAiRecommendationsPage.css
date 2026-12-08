@@ -1,0 +1,99 @@
+.librarian-ai-recommendations {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  color: #1d2b40;
+  font-family: "Geist Variable", "Segoe UI", Arial, sans-serif;
+}
+
+.librarian-ai-recommendations-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 25px 28px;
+  border: 1px solid #f0dfd3;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #fffaf6, #fff 72%);
+}
+
+.librarian-ai-recommendations-heading > div:first-child > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #bc5525;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: .055em;
+}
+
+.librarian-ai-recommendations-heading h1 {
+  margin: 9px 0 5px;
+  color: #172a43;
+  font-family: inherit;
+  font-size: clamp(24px, 2.3vw, 32px);
+  font-weight: 750;
+  letter-spacing: -.035em;
+}
+
+.librarian-ai-recommendations-heading p {
+  max-width: 780px;
+  margin: 0;
+  color: #64748b;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.librarian-ai-recommendations-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 9px 13px;
+  border: 1px solid #e4eaf2;
+  border-radius: 999px;
+  background: #fff;
+  color: #697990;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.librarian-ai-recommendations-state.is-ready {
+  border-color: #ccebd9;
+  background: #f0fbf4;
+  color: #187649;
+}
+
+.librarian-ai-recommendations-state.is-unavailable {
+  border-color: #f0dfc1;
+  background: #fffaf2;
+  color: #8d6326;
+}
+
+.librarian-ai-recommendations-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 150px;
+  padding: 24px;
+  border: 1px solid #e4eaf2;
+  border-radius: 14px;
+  background: #fff;
+  color: #64748b;
+  font-size: 15px;
+}
+
+.librarian-ai-recommendations-message.is-error {
+  border-color: #f0d4d0;
+  background: #fff8f7;
+  color: #a43f34;
+}
+
+@media (max-width: 700px) {
+  .librarian-ai-recommendations-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 21px;
+  }
+}

@@ -38,9 +38,7 @@
 .ai-biz-layout-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-areas:
-    "provider search"
-    "acquisition acquisition";
+  grid-template-areas: "provider search";
   gap: 14px;
   align-items: start;
 }

@@ -22,7 +22,11 @@ public sealed class MarketBookDiscoveryService(IHttpClientFactory clients, IConf
         {
             $"sách bán chạy {category.Trim()} Việt Nam {currentMonth}",
             $"sách được yêu thích {category.Trim()} Việt Nam {currentMonth}",
-            $"sách mới nổi bật {category.Trim()} Việt Nam {currentMonth}"
+            $"sách mới nổi bật {category.Trim()} Việt Nam {currentMonth}",
+            $"site:tiki.vn sách bán chạy {category.Trim()} {currentMonth}",
+            $"site:fahasa.com sách bán chạy {category.Trim()} {currentMonth}",
+            $"site:nhasachphuongnam.com sách {category.Trim()} bán chạy",
+            $"site:waka.vn sách {category.Trim()} được yêu thích"
         };
         var searchTasks = queries.Select(query => SearchSearxngAsync(query, category.Trim(), ct)).ToArray();
         var googleTask = GetGoogleBooksAsync(category.Trim(), ct);

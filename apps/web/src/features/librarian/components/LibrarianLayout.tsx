@@ -3,6 +3,7 @@ import {
   Bell,
   BookOpen,
   BookCopy,
+  BookPlus,
   Bookmark,
   Boxes,
   ChartNoAxesCombined,
@@ -62,6 +63,7 @@ const navigation = [
   { label: 'Tin tức & Thông báo', to: '/librarian/news', icon: Bell, end: false },
   { label: 'Thống kê & báo cáo', to: '/librarian/reports', icon: ChartNoAxesCombined, end: false },
   { label: 'Thiết lập AI nghiệp vụ', to: '/librarian/ai-settings', icon: Sparkles, end: false },
+  { label: 'AI đề xuất sách nên nhập', to: '/librarian/ai-recommendations', icon: BookPlus, end: false },
 ];
 
 const EXPAND_DELAY_MS = 140;
@@ -72,6 +74,7 @@ export const LibrarianLayout: React.FC = () => {
     'Tổng quan': 'shell.librarianOverview', 'Quản lý dịch vụ': 'shell.services', 'Quản lý sách': 'shell.books',
     'Duyệt người đọc': 'shell.approvals', 'Độc giả': 'shell.readers', 'Hỗ trợ độc giả': 'shell.readerSupport',
     'Tin tức & Thông báo': 'shell.news', 'Thống kê & báo cáo': 'shell.librarianReports', 'Thiết lập AI nghiệp vụ': 'shell.librarianAi',
+    'AI đề xuất sách nên nhập': 'shell.aiBookAcquisition',
     'Mượn sách': 'shell.circulationLoans', 'Trả sách': 'shell.circulationReturn', 'Đặt chỗ': 'shell.reservations',
     'Quá hạn & Sự cố': 'shell.overdue', 'Phí phạt': 'shell.fines', 'Đơn tiếp nhận': 'shell.supportRequests',
     'Phản hồi đơn': 'shell.supportReplies', 'Chat hỗ trợ': 'shell.supportReplies', 'Hồ sơ cá nhân': 'shell.profile',
