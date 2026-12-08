@@ -85,6 +85,16 @@ public sealed class MarketBookAnalysisService
         }
 
         var searchRows = records.Where(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)).ToList();
+        var webResults = automaticSources?.Contains("SearXNG") == true
+            ? searchRows.Take(50).Select(row => new MarketBookWebResult
+            {
+                Title = row.Title,
+                SourceName = DisplaySourceName(row),
+                SourceUrl = row.SourceUrl,
+                Snippet = row.EvidenceSnippet,
+                CapturedAt = row.CapturedAt
+            }).ToList()
+            : [];
         if (searchRows.Count > 0)
         {
             var extractedBooks = await ExtractBooksFromSearchAsync(credential.Data!, requestedCategory, searchRows, records, ct);
@@ -163,6 +173,7 @@ public sealed class MarketBookAnalysisService
             }).ToList(),
             Summary = summary,
             Sources = sourceStatuses,
+            WebResults = webResults,
             Suggestions = groups
         };
 

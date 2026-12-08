@@ -163,6 +163,13 @@ export interface MarketBookAnalysisResult {
   scoringCriteria: Array<{ name: string; weight: number }>;
   summary: string;
   sources: MarketBookSourceStatus[];
+  webResults?: Array<{
+    title: string;
+    sourceName: string;
+    sourceUrl: string;
+    snippet?: string | null;
+    capturedAt?: string | null;
+  }>;
   suggestions: MarketBookSuggestion[];
 }
 

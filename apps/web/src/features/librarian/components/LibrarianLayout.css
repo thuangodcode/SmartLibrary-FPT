@@ -16,8 +16,8 @@
 }
 
 .lib-sidebar {
-  --lib-rail-collapsed: 72px;
-  --lib-rail-expanded: 240px;
+  --lib-rail-collapsed: 80px;
+  --lib-rail-expanded: 260px;
   --lib-rail-duration: 260ms;
 
   width: var(--lib-rail-collapsed);

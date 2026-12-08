@@ -68,6 +68,15 @@ public sealed class MarketBookSuggestion
     public IReadOnlyList<MarketBookSourceReference> Sources { get; set; } = [];
 }
 
+public sealed class MarketBookWebResult
+{
+    public string Title { get; set; } = string.Empty;
+    public string SourceName { get; set; } = string.Empty;
+    public string SourceUrl { get; set; } = string.Empty;
+    public string? Snippet { get; set; }
+    public DateTimeOffset? CapturedAt { get; set; }
+}
+
 public sealed class MarketBookSourceStatus
 {
     public string SourceName { get; set; } = string.Empty;
@@ -92,6 +101,7 @@ public sealed class MarketBookAnalysisResult
     public IReadOnlyList<MarketBookScoringCriterion> ScoringCriteria { get; set; } = [];
     public string Summary { get; set; } = string.Empty;
     public IReadOnlyList<MarketBookSourceStatus> Sources { get; set; } = [];
+    public IReadOnlyList<MarketBookWebResult> WebResults { get; set; } = [];
     public IReadOnlyList<MarketBookSuggestion> Suggestions { get; set; } = [];
 }
 

@@ -1,102 +1,19 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
-import { Bookmark, Download, ExternalLink, FileUp, Search, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Bookmark, Clock3, Download, ExternalLink, Search, Sparkles, X } from 'lucide-react';
 import { useHomeCategories } from '../../home/hooks/useHomeData';
 import { useToast } from '../../../components/ui/useToast';
 import {
   collectAcquisitionSuggestions,
   getAcquisitionSuggestionHistory,
-  getAcquisitionSuggestions,
   type AiSettingsStatus,
   type MarketBookAnalysisHistoryItem,
   type MarketBookAnalysisResult,
-  type MarketBookMarketRecord,
   type MarketBookSuggestion,
 } from '../../ai/aiApi';
 import './MarketBookAcquisitionPanel.css';
 
 const AUTOMATIC_SOURCE_NAMES = ['SearXNG', 'Google Books', 'Open Library'] as const;
-const CSV_SOURCE_NAMES = ['Waka', 'Ebook365', 'Fahasa', 'Tiki', 'Google Books', 'Open Library'] as const;
-const CSV_HEADERS = [
-  'title', 'author', 'publisher', 'isbn', 'publishedYear', 'category', 'coverImageUrl', 'price',
-  'readCount', 'viewCount', 'salesCount', 'averageRating', 'ratingCount', 'rank', 'sourceUrl', 'capturedAt',
-];
 const SAVED_KEY = 'smartlibrary:market-book-acquisitions:saved';
-
-function parseCsv(text: string): Array<Record<string, string>> {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (quoted && char === '"' && text[index + 1] === '"') {
-      cell += '"';
-      index += 1;
-    } else if (char === '"') {
-      quoted = !quoted;
-    } else if (char === ',' && !quoted) {
-      row.push(cell.trim());
-      cell = '';
-    } else if ((char === '\n' || char === '\r') && !quoted) {
-      if (char === '\r' && text[index + 1] === '\n') index += 1;
-      row.push(cell.trim());
-      if (row.some((value) => value.length > 0)) rows.push(row);
-      row = [];
-      cell = '';
-    } else {
-      cell += char;
-    }
-  }
-  row.push(cell.trim());
-  if (row.some((value) => value.length > 0)) rows.push(row);
-  if (rows.length < 2) return [];
-  const headers = rows[0].map((header) => header.trim().toLowerCase());
-  return rows.slice(1).map((values) => Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ''])));
-}
-
-function numberValue(value?: string): number | null {
-  if (!value?.trim()) return null;
-  const raw = value.trim().replace(/\s/g, '');
-  const normalized = /^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)
-    ? raw.replace(/\./g, '').replace(',', '.')
-    : raw.includes(',') && !raw.includes('.')
-      ? raw.replace(',', '.')
-      : raw;
-  const parsed = Number(normalized);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function recordsFromCsv(text: string, sourceName: string): MarketBookMarketRecord[] {
-  return parseCsv(text).map((row) => ({
-    sourceName,
-    title: row.title ?? '',
-    author: row.author || null,
-    publisher: row.publisher || null,
-    isbn: row.isbn || null,
-    publishedYear: numberValue(row.publishedyear),
-    category: row.category ?? '',
-    coverImageUrl: row.coverimageurl || null,
-    price: numberValue(row.price),
-    readCount: numberValue(row.readcount),
-    viewCount: numberValue(row.viewcount),
-    salesCount: numberValue(row.salescount),
-    averageRating: numberValue(row.averagerating),
-    ratingCount: numberValue(row.ratingcount),
-    rank: numberValue(row.rank),
-    sourceUrl: row.sourceurl ?? '',
-    capturedAt: row.capturedat || null,
-  }));
-}
-
-function downloadCsvTemplate() {
-  const content = `${CSV_HEADERS.join(',')}\n${CSV_HEADERS.map(() => '').join(',')}\n`;
-  const url = URL.createObjectURL(new Blob([`\uFEFF${content}`], { type: 'text/csv;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = 'du-lieu-thi-truong-sach-mau.csv';
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
 
 function loadSavedTitles(): string[] {
   try {
@@ -121,47 +38,34 @@ export default function MarketBookAcquisitionPanel({
   const { showToast } = useToast();
   const categoriesQuery = useHomeCategories();
   const [category, setCategory] = useState('');
-  const [sourceName, setSourceName] = useState<(typeof CSV_SOURCE_NAMES)[number]>('Google Books');
-  const [file, setFile] = useState<File | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<MarketBookAnalysisResult | null>(null);
   const [history, setHistory] = useState<MarketBookAnalysisHistoryItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [priority, setPriority] = useState('');
   const [savedTitles, setSavedTitles] = useState<string[]>(loadSavedTitles);
+
+
+  useEffect(() => {
+    let active = true;
+    void getAcquisitionSuggestionHistory(accessToken)
+      .then((items) => { if (active) setHistory(items); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setHistoryOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [historyOpen]);
 
   const shownBooks = useMemo(() => (analysis?.suggestions ?? [])
     .filter((book) => !search.trim() || `${book.title} ${book.author ?? ''} ${book.publisher ?? ''}`.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))
     .filter((book) => !priority || book.priority === priority)
     .sort((left, right) => right.score - left.score), [analysis, priority, search]);
-
-  const handleFile = (event: ChangeEvent<HTMLInputElement>) => setFile(event.target.files?.[0] ?? null);
-
-  const analyze = async () => {
-    if (!status.isEnabled || !status.librarianAiEnabled) {
-      showToast({ type: 'error', title: 'AI chưa được bật', message: 'Liên hệ Admin để bật dịch vụ AI đề xuất nhập sách.' });
-      return;
-    }
-    if (!file) {
-      showToast({ type: 'error', title: 'Chưa chọn dữ liệu', message: 'Tải lên CSV đã thu thập từ nguồn sách đã chọn.' });
-      return;
-    }
-    setAnalyzing(true);
-    try {
-      const rows = recordsFromCsv(await file.text(), sourceName);
-      if (rows.length === 0) throw new Error('CSV không có dòng dữ liệu. Hãy dùng mẫu và điền ít nhất một đầu sách.');
-      const result = await getAcquisitionSuggestions(accessToken, category || null, rows);
-      setAnalysis(result);
-      setSearch('');
-      setPriority('');
-      setHistory(await getAcquisitionSuggestionHistory(accessToken));
-      showToast({ type: 'success', title: 'Đã phân tích dữ liệu thị trường', message: `Đã phân tích ${result.importedRecordCount} bản ghi từ ${result.sourceCount} nguồn.` });
-    } catch (error) {
-      showToast({ type: 'error', title: 'Không phân tích được dữ liệu', message: error instanceof Error ? error.message : 'Lỗi không xác định.' });
-    } finally {
-      setAnalyzing(false);
-    }
-  };
 
   const collect = async () => {
     if (!category) {
@@ -255,15 +159,6 @@ export default function MarketBookAcquisitionPanel({
           <button type="button" className="ai-btn ai-btn--primary" onClick={() => void collect()} disabled={analyzing || !category}>
             <Sparkles size={14} /> {analyzing ? 'Đang tìm và phân tích…' : 'Tìm sách và phân tích bằng AI'}
           </button>
-          <details className="market-csv-fallback">
-            <summary><FileUp size={14} /> Dùng dữ liệu CSV dự phòng</summary>
-            <div className="market-csv-fallback-content">
-              <label>Nguồn dữ liệu<select value={sourceName} onChange={(event) => setSourceName(event.target.value as (typeof CSV_SOURCE_NAMES)[number])}>{CSV_SOURCE_NAMES.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
-              <label className="market-file-picker">Tệp CSV<input type="file" accept=".csv,text/csv" onChange={handleFile} /><small>{file?.name ?? 'Chưa chọn tệp'}</small></label>
-              <button type="button" className="ai-btn" onClick={downloadCsvTemplate}><Download size={14} /> Tải mẫu</button>
-              <button type="button" className="ai-btn" onClick={() => void analyze()} disabled={analyzing || !category || !file}>Phân tích CSV</button>
-            </div>
-          </details>
         </div>
       </div>
 
@@ -293,18 +188,39 @@ export default function MarketBookAcquisitionPanel({
               <Bookmark size={14} /> Xuất sách đã lưu ({analysis.suggestions.filter((book) => savedTitles.includes(book.title)).length})
             </button>
           </div>
-          {shownBooks.length === 0 ? <p className="ai-biz-blank">Chưa tìm thấy đầu sách mới có nguồn xu hướng đủ rõ trong danh mục này. Thông tin thư mục đơn thuần không được tính là bằng chứng sách đang phổ biến.</p> : (
+          {shownBooks.length > 0 ? (
             <div className="market-acquisition-results">
               {shownBooks.map((book) => <MarketBookCard key={`${book.title}-${book.isbn ?? ''}`} book={book} saved={savedTitles.includes(book.title)} onToggleSaved={() => toggleSaved(book.title)} />)}
             </div>
-          )}
-          <div className="market-history">
-            <strong>Lịch sử phân tích gần đây</strong>
-            {history.length === 0 ? <span>Chưa có lần phân tích nào được lưu.</span> : history.slice(0, 5).map((item) => (
-              <span key={item.analysisId}>{item.category} · {item.suggestedBookCount} gợi ý · {formatDate(item.analyzedAt)}</span>
-            ))}
-          </div>
+          ) : (analysis.webResults?.length ?? 0) > 0 ? (
+            <section className="market-web-results" aria-labelledby="market-web-results-title">
+              <header><div><h3 id="market-web-results-title">Kết quả web tìm được</h3><p>AI chưa nhận diện được đầu sách đủ chắc chắn; bạn vẫn có thể xem trực tiếp các trang nguồn và nội dung tìm kiếm.</p></div><span>{analysis.webResults!.length} kết quả</span></header>
+              <div className="market-web-results-list">
+                {analysis.webResults!.slice(0, 20).map((result, index) => (
+                  <article className="market-web-result" key={`${result.sourceUrl}-${index}`}>
+                    <div><strong>{result.title || result.sourceName}</strong><span>{result.sourceName} ? {formatDate(result.capturedAt)}</span></div>
+                    {result.snippet && <p>{result.snippet}</p>}
+                    <a href={result.sourceUrl} target="_blank" rel="noopener noreferrer">M? trang ngu?n <ExternalLink size={13} /></a>
+                  </article>
+                ))}
+              </div>
+            </section>
+          ) : <p className="ai-biz-blank">Ch?a t?m th?y k?t qu? web ho?c ??u s?ch ph? h?p. H?y th? danh m?c kh?c ho?c t?m l?i sau.</p>}
         </>
+      )}
+      <button type="button" className="market-history-trigger" onClick={() => setHistoryOpen(true)}>
+        <Clock3 size={16} /> Lịch sử phân tích gần đây <span>{history.length}</span>
+      </button>
+      {historyOpen && (
+        <div className="market-history-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryOpen(false); }}>
+          <section className="market-history-modal" role="dialog" aria-modal="true" aria-labelledby="market-history-title">
+            <header><div><span><Clock3 size={18} /></span><div><h2 id="market-history-title">Lịch sử phân tích gần đây</h2><p>Các lần tìm kiếm và phân tích sách theo danh mục.</p></div></div><button type="button" className="market-history-close" aria-label="Đóng lịch sử" onClick={() => setHistoryOpen(false)}><X size={19} /></button></header>
+            {history.length === 0 ? <p className="market-history-empty">Chưa có lần phân tích nào được lưu.</p> : (
+              <ol>{history.slice(0, 30).map((item) => <li key={item.analysisId}><div><strong>{item.category}</strong><span>{formatDate(item.analyzedAt)}</span></div><p>{item.suggestedBookCount} g?i ? ? {item.importedRecordCount} b?n ghi th? tr??ng</p></li>)}</ol>
+            )}
+            <footer><button type="button" className="ai-btn" onClick={() => setHistoryOpen(false)}>??ng</button></footer>
+          </section>
+        </div>
       )}
     </section>
   );
