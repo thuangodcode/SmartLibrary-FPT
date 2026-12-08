@@ -41,8 +41,19 @@ public static class PolicyParameterRules
 
     private static readonly HashSet<string> FeeKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "overdue_fee_per_day", "damage_fee", "damaged_book_fee", "lost_book_fee", "lost_fee",
+        "overdue_fee_per_day",
         "external_borrow_fee", "external_renewal_fee"
+    };
+
+    private static readonly HashSet<string> CompensationFactorKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "light_damage_compensation_factor", "severe_damage_compensation_factor", "lost_book_compensation_factor"
+    };
+
+    private static readonly HashSet<string> PickupTimeKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pickup_morning_start_time", "pickup_morning_end_time",
+        "pickup_afternoon_start_time", "pickup_afternoon_end_time"
     };
 
     public static string? Validate(
@@ -71,14 +82,31 @@ public static class PolicyParameterRules
             && !filled.ContainsKey("max_days"))
             return "Vui lòng nhập số ngày mượn (số nguyên dương).";
 
+        if (isActive && string.Equals(policyType, "Reservation", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!filled.ContainsKey("pickup_days_ahead"))
+                return "Vui lòng cấu hình số ngày có thể đặt lịch nhận sách.";
+            foreach (var key in PickupTimeKeys)
+                if (!filled.ContainsKey(key)) return "Vui lòng cấu hình giờ bắt đầu và kết thúc cho cả hai buổi nhận.";
+
+            var morningStart = TimeOnly.ParseExact(filled["pickup_morning_start_time"], "HH:mm", CultureInfo.InvariantCulture);
+            var morningEnd = TimeOnly.ParseExact(filled["pickup_morning_end_time"], "HH:mm", CultureInfo.InvariantCulture);
+            var afternoonStart = TimeOnly.ParseExact(filled["pickup_afternoon_start_time"], "HH:mm", CultureInfo.InvariantCulture);
+            var afternoonEnd = TimeOnly.ParseExact(filled["pickup_afternoon_end_time"], "HH:mm", CultureInfo.InvariantCulture);
+            if (morningStart >= morningEnd || morningEnd > afternoonStart || afternoonStart >= afternoonEnd)
+                return "Khung giờ phải theo thứ tự: bắt đầu sáng < kết thúc sáng ≤ bắt đầu chiều < kết thúc chiều.";
+        }
+
         if (isActive && string.Equals(policyType, "FineFee", StringComparison.OrdinalIgnoreCase))
         {
             if (!filled.ContainsKey("overdue_fee_per_day"))
                 return "Vui lòng nhập mức phạt quá hạn mỗi ngày (overdue_fee_per_day).";
-            if (!filled.ContainsKey("damage_fee") && !filled.ContainsKey("damaged_book_fee"))
-                return "Vui lòng nhập phí sách hỏng (damage_fee).";
-            if (!filled.ContainsKey("lost_book_fee") && !filled.ContainsKey("lost_fee"))
-                return "Vui lòng nhập phí sách mất/hư hỏng nặng (lost_book_fee).";
+            if (!filled.ContainsKey("light_damage_compensation_factor"))
+                return "Vui lòng nhập hệ số bồi thường sách hư hỏng nhẹ.";
+            if (!filled.ContainsKey("severe_damage_compensation_factor"))
+                return "Vui lòng nhập hệ số bồi thường sách hư hỏng nặng.";
+            if (!filled.ContainsKey("lost_book_compensation_factor"))
+                return "Vui lòng nhập hệ số bồi thường sách mất/hư nặng.";
         }
 
         return null;
@@ -86,6 +114,12 @@ public static class PolicyParameterRules
 
     public static string? ValidateOne(string key, string value)
     {
+        if (PickupTimeKeys.Contains(key))
+            return TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? null
+                : "Giờ nhận sách phải đúng định dạng HH:mm, ví dụ 08:00.";
+        if (CompensationFactorKeys.Contains(key))
+            return ValidateDecimal(value, 0.01m, 100m, "Hệ số bồi thường");
         if (DayKeys.Contains(key))
             return ValidateInt(value, MinDays, MaxDays, "Số ngày");
         if (WindowDayKeys.Contains(key))
@@ -93,7 +127,7 @@ public static class PolicyParameterRules
         if (HourKeys.Contains(key))
             return ValidateInt(value, MinHours, MaxHours, "Số giờ");
         if (key.Equals("pickup_days_ahead", StringComparison.OrdinalIgnoreCase))
-            return ValidateInt(value, 1, 2, "Số ngày đặt lịch nhận trước tối đa");
+            return ValidateInt(value, 1, 365, "Số ngày đặt lịch nhận trước tối đa");
         if (CountKeys.Contains(key))
             return ValidateInt(value, MinCount, MaxCount, "Số lượng");
         if (FeeKeys.Contains(key))
@@ -120,6 +154,15 @@ public static class PolicyParameterRules
     {
         if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
             return $"{label} phải là số nguyên.";
+        if (number < min || number > max)
+            return $"{label} phải từ {min} đến {max}.";
+        return null;
+    }
+
+    private static string? ValidateDecimal(string value, decimal min, decimal max, string label)
+    {
+        if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
+            return $"{label} phải là số.";
         if (number < min || number > max)
             return $"{label} phải từ {min} đến {max}.";
         return null;

@@ -589,25 +589,26 @@ public class RagService
         if (foldedQuery.Contains("mat sach", StringComparison.Ordinal)
             || foldedQuery.Contains("lost book", StringComparison.Ordinal))
         {
-            var amount = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
-            return amount is null
-                ? $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp mất sách. Vui lòng liên hệ Thủ thư để được xác nhận."
-                : $"Mất sách: mức bồi thường là {amount} đồng/cuốn theo chính sách {citation}.";
+            var factor = ReadPolicyFactor(parameters, "lost_book_compensation_factor");
+            return factor is null
+                ? $"Chính sách {citation} chưa ghi hệ số bồi thường mất sách. Tiền bồi thường được tính theo mệnh giá sách nhân hệ số; vui lòng liên hệ Thủ thư để xác nhận hệ số áp dụng."
+                : $"Mất sách: tiền bồi thường = mệnh giá sách × hệ số {factor} theo chính sách {citation}.";
         }
 
         if (foldedQuery.Contains("hu hong", StringComparison.Ordinal)
             || foldedQuery.Contains("sach hong", StringComparison.Ordinal)
             || foldedQuery.Contains("damaged", StringComparison.Ordinal))
         {
-            var lightDamage = ReadPolicyAmount(parameters, "damage_fee", "damaged_book_fee");
-            var severeDamage = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
-            if (lightDamage is not null && severeDamage is not null)
-                return $"Theo chính sách {citation}: hư hỏng nhẹ là {lightDamage} đồng/cuốn; hư hỏng nặng hoặc mất sách là {severeDamage} đồng/cuốn.";
-            if (lightDamage is not null)
-                return $"Mức bồi thường hư hỏng sách theo chính sách {citation} là {lightDamage} đồng/cuốn. Vui lòng liên hệ Thủ thư nếu sách hư hỏng nặng.";
-            if (severeDamage is not null)
-                return $"Mức bồi thường hư hỏng nặng hoặc mất sách theo chính sách {citation} là {severeDamage} đồng/cuốn.";
-            return $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp sách hư hỏng. Vui lòng liên hệ Thủ thư để được xác nhận.";
+            var lightDamage = ReadPolicyFactor(parameters, "light_damage_compensation_factor");
+            var severeDamage = ReadPolicyFactor(parameters, "severe_damage_compensation_factor");
+            var lostBook = ReadPolicyFactor(parameters, "lost_book_compensation_factor");
+            if (foldedQuery.Contains("nhe", StringComparison.Ordinal) && lightDamage is not null)
+                return $"Bồi thường hư hỏng nhẹ theo chính sách {citation} = mệnh giá sách × {lightDamage}.";
+            if (foldedQuery.Contains("nang", StringComparison.Ordinal) && severeDamage is not null)
+                return $"Bồi thường hư hỏng nặng theo chính sách {citation} = mệnh giá sách × {severeDamage}.";
+            if (lightDamage is not null && severeDamage is not null && lostBook is not null)
+                return $"Theo chính sách {citation}: hư nhẹ = mệnh giá × {lightDamage}; hư nặng = mệnh giá × {severeDamage}; mất sách = mệnh giá × {lostBook}.";
+            return $"Chính sách {citation} cần Admin cấu hình riêng hệ số hư nhẹ, hư nặng và mất sách. Mỗi khoản bồi thường bằng mệnh giá sách nhân hệ số tương ứng.";
         }
 
         if (foldedQuery.Contains("qua han", StringComparison.Ordinal)
@@ -700,6 +701,7 @@ public class RagService
         var canonicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "lost_book_fee", "lost_fee", "damage_fee", "damaged_book_fee", "overdue_fee_per_day",
+            "light_damage_compensation_factor", "severe_damage_compensation_factor", "lost_book_compensation_factor",
             "allow_reservation", "pickup_deadline_hours", "hold_hours",
             "max_books", "max_books_student", "max_books_lecturer", "max_days", "max_days_vi",
             "max_days_foreign", "max_days_en", "max_renewals", "renewal_days", "renewal_days_vi",
@@ -720,13 +722,17 @@ public class RagService
         if ((folded.Contains("mat sach", StringComparison.Ordinal)
                 || folded.Contains("sach mat", StringComparison.Ordinal)
                 || folded.Contains("lost book", StringComparison.Ordinal))
-            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
-            return "lost_book_fee";
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)
+                || folded.Contains("he so", StringComparison.Ordinal)))
+            return "lost_book_compensation_factor";
         if ((folded.Contains("hu hong nang", StringComparison.Ordinal)
                 || folded.Contains("hu hong nhe", StringComparison.Ordinal)
                 || folded.Contains("damaged", StringComparison.Ordinal))
-            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
-            return folded.Contains("nang", StringComparison.Ordinal) ? "lost_book_fee" : "damage_fee";
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)
+                || folded.Contains("he so", StringComparison.Ordinal)))
+            return folded.Contains("nang", StringComparison.Ordinal)
+                ? "severe_damage_compensation_factor"
+                : "light_damage_compensation_factor";
         if ((folded.Contains("qua han", StringComparison.Ordinal)
                 || folded.Contains("tra muon", StringComparison.Ordinal)
                 || folded.Contains("overdue", StringComparison.Ordinal))
@@ -757,6 +763,14 @@ public class RagService
                 return amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
         }
 
+        return null;
+    }
+
+    private static string? ReadPolicyFactor(IReadOnlyDictionary<string, string> parameters, string key)
+    {
+        if (parameters.TryGetValue(key, out var raw)
+            && decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var factor))
+            return factor.ToString("0.##", CultureInfo.InvariantCulture);
         return null;
     }
 

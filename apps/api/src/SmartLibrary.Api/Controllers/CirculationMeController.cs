@@ -105,8 +105,8 @@ public class CirculationMeController : ControllerBase
     public async Task<IActionResult> PickupSlots(CancellationToken ct)
     {
         var readerId = CirculationService.ReadUserId(User);
-        var slots = await _circulation.GetPickupSlotsAsync(readerId == Guid.Empty ? null : readerId, ct);
-        return Ok(ApiResponse<IReadOnlyList<PickupSlotDto>>.Ok(slots));
+        var schedule = await _circulation.GetPickupScheduleAsync(readerId == Guid.Empty ? null : readerId, ct);
+        return Ok(ApiResponse<PickupScheduleDto>.Ok(schedule));
     }
 
     /// <summary>Request to borrow a currently available copy by book ID.</summary>

@@ -89,6 +89,16 @@ interface ApiEnvelope<T> {
   meta?: { message?: string };
 }
 
+interface PickupSession {
+  name: string;
+  startTime: string;
+  endTime: string;
+}
+
+interface PickupSchedule {
+  sessions: PickupSession[];
+}
+
 type HistoryTab = 'loans' | 'fines' | 'reservations';
 type LoanFilter = 'all' | 'Pending' | 'Approved' | 'Borrowed' | 'Overdue' | 'Returned' | 'Rejected' | 'Cancelled';
 type FineFilter = 'all' | 'Pending' | 'Paid' | 'Waived';
@@ -139,6 +149,7 @@ const HistoryPage = () => {
   const { showToast } = useToast();
   const [loans, setLoans] = useState<LoanList | null>(null);
   const [fines, setFines] = useState<CirculationFine[]>([]);
+  const [pickupSessions, setPickupSessions] = useState<PickupSession[]>([]);
   const tab: HistoryTab = searchParams.get('tab') === 'reservations' ? 'reservations' : searchParams.get('tab') === 'fines' ? 'fines' : 'loans';
   // A notification is a one-time selection. Consume its URL parameters so a
   // browser refresh opens the ordinary list, without a special 'notification mode'.
@@ -219,13 +230,15 @@ const HistoryPage = () => {
       }
       try {
         const headers = { Authorization: `Bearer ${token}` };
-        const [loanResponse, fineResponse] = await Promise.all([
+        const [loanResponse, fineResponse, scheduleResponse] = await Promise.all([
           fetch(`${API_BASE_URL}/api/v1/me/circulation/loans?page=${page}&pageSize=${PAGE_SIZE}`, { headers }),
           fetch(`${API_BASE_URL}/api/v1/me/circulation/fines`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/me/circulation/pickup-slots`, { headers }),
         ]);
-        const [loanResult, fineResult] = await Promise.all([
+        const [loanResult, fineResult, scheduleResult] = await Promise.all([
           parseApiResponse<ApiEnvelope<LoanList>>(loanResponse),
           parseApiResponse<ApiEnvelope<CirculationFine[]>>(fineResponse),
+          parseApiResponse<ApiEnvelope<PickupSchedule>>(scheduleResponse),
         ]);
         if (!loanResponse.ok || !loanResult?.success || !loanResult.data) {
           throw new Error(loanResult?.error || 'Không thể tải danh sách phiếu mượn.');
@@ -236,6 +249,9 @@ const HistoryPage = () => {
         if (!cancelled) {
           setLoans(loanResult.data);
           setFines(fineResult.data);
+          if (scheduleResponse.ok && scheduleResult?.success && Array.isArray(scheduleResult.data?.sessions)) {
+            setPickupSessions(scheduleResult.data.sessions);
+          }
         }
       } catch (caught) {
         if (!cancelled && !quiet) {
@@ -558,9 +574,9 @@ const HistoryPage = () => {
                       Lịch đến nhận:{' '}
                       {(() => {
                         const d = new Date(loan.pickupAt);
-                        const hourStr = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23' }).format(d);
-                        const hour = parseInt(hourStr, 10);
-                        const session = hour < 12 ? 'Buổi sáng (08:00 – 12:00)' : 'Buổi chiều (13:00 – 17:00)';
+                        const time = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d);
+                        const selected = pickupSessions.find((session) => time >= session.startTime && time < session.endTime);
+                        const session = selected ? `${selected.name} (${selected.startTime} – ${selected.endTime})` : `Nhận lúc ${time}`;
                         return `${session} ngày ${formatDate(loan.pickupAt)}`;
                       })()}
                     </span>
@@ -574,15 +590,7 @@ const HistoryPage = () => {
                     <span>Mượn: {formatDateTime(loan.borrowDate)}</span>
                     <span>
                       Hạn trả:{' '}
-                      {loan.dueDate
-                        ? (() => {
-                            const d = new Date(loan.dueDate);
-                            const hourStr = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23' }).format(d);
-                            const hour = parseInt(hourStr, 10);
-                            const session = hour <= 12 ? 'Buổi sáng (trước 12:00)' : 'Buổi chiều (trước 17:00)';
-                            return `${formatDate(loan.dueDate)} · ${session}`;
-                          })()
-                        : '—'}
+                      {loan.dueDate ? formatDateTime(loan.dueDate) : '—'}
                     </span>
                     <span>Đã trả: {formatDateTime(loan.returnDate)}</span>
                     <span>Gia hạn: {loan.renewalCount} lần</span>

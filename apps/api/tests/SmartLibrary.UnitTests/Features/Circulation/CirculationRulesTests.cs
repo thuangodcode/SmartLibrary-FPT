@@ -165,7 +165,7 @@ public class CirculationRulesTests
     public void PickupDeadline_UsesTheEndOfTheSelectedSession(int pickupUtcHour, int expectedDeadlineUtcHour)
     {
         var pickupAtUtc = new DateTime(2026, 11, 30, pickupUtcHour, 0, 0, DateTimeKind.Utc);
-        CirculationRules.GetPickupDeadlineUtc(pickupAtUtc)
+        CirculationRules.GetPickupDeadlineUtc(pickupAtUtc, new CirculationSettings())
             .Should().Be(new DateTime(2026, 11, 30, expectedDeadlineUtcHour, 0, 0, DateTimeKind.Utc));
     }
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ElementType } from 'react';
+﻿import { useCallback, useMemo, useState, type ElementType } from 'react';
 import {
   BookMarked,
   CalendarClock,
@@ -153,12 +153,17 @@ export const DEFAULT_PARAMS: Record<PolicyType, PolicyParameter[]> = {
     { key: 'hold_hours', value: '', label: 'Thời gian giữ sách (giờ)' },
     { key: 'pickup_deadline_hours', value: '', label: 'Hạn nhận sách (giờ)' },
     { key: 'pickup_days_ahead', value: '2', label: 'Số ngày đặt lịch nhận trước tối đa' },
+    { key: 'pickup_morning_start_time', value: '08:00', label: 'Buổi sáng · giờ bắt đầu' },
+    { key: 'pickup_morning_end_time', value: '12:00', label: 'Buổi sáng · giờ kết thúc' },
+    { key: 'pickup_afternoon_start_time', value: '13:00', label: 'Buổi chiều · giờ bắt đầu' },
+    { key: 'pickup_afternoon_end_time', value: '17:00', label: 'Buổi chiều · giờ kết thúc' },
     { key: 'pickup_capacity_per_slot', value: '5', label: 'Số lượt nhận sách tối đa mỗi khung giờ' },
   ],
   FineFee: [
     { key: 'overdue_fee_per_day', value: '', label: 'Phạt quá hạn mỗi ngày (đồng)' },
-    { key: 'damage_fee', value: '', label: 'Phí hư hỏng nhẹ (đồng)' },
-    { key: 'lost_book_fee', value: '', label: 'Phí hư nặng / mất sách (đồng)' },
+    { key: 'light_damage_compensation_factor', value: '', label: 'Hệ số bồi thường sách hư hỏng nhẹ' },
+    { key: 'severe_damage_compensation_factor', value: '', label: 'Hệ số bồi thường sách hư hỏng nặng' },
+    { key: 'lost_book_compensation_factor', value: '', label: 'Hệ số bồi thường sách mất' },
     { key: 'restrict_if_unpaid', value: 'true', label: 'Hạn chế mượn khi còn phí chưa thanh toán' },
   ],
   CategoryOverride: [
@@ -175,13 +180,26 @@ const DAY_KEYS = new Set([
 ]);
 const WINDOW_DAY_KEYS = new Set(['self_renew_before_days', 'self_renew_after_days']);
 const HOUR_KEYS = new Set(['hold_hours', 'pickup_deadline_hours', 'pickup_slot_minutes']);
+const PICKUP_TIME_KEYS = new Set([
+  'pickup_morning_start_time', 'pickup_morning_end_time',
+  'pickup_afternoon_start_time', 'pickup_afternoon_end_time',
+]);
 const COUNT_KEYS = new Set([
   'max_books', 'max_books_student', 'max_books_lecturer',
   'max_renewals', 'pickup_days_ahead', 'pickup_capacity_per_slot',
 ]);
 const FEE_KEYS = new Set([
-  'overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee',
+  'overdue_fee_per_day',
   'external_borrow_fee', 'external_renewal_fee',
+]);
+const FACTOR_KEYS = new Set(['light_damage_compensation_factor', 'severe_damage_compensation_factor', 'lost_book_compensation_factor']);
+const LEGACY_COMPENSATION_KEYS = new Set([
+  'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee',
+  'damage_compensation_factor', 'damaged_book_compensation_factor',
+]);
+const FINE_FEE_PARAMETER_KEYS = new Set([
+  'overdue_fee_per_day', 'light_damage_compensation_factor',
+  'severe_damage_compensation_factor', 'lost_book_compensation_factor', 'restrict_if_unpaid',
 ]);
 const FLAG_KEYS = new Set([
   'block_if_overdue', 'block_if_reserved', 'restrict_if_unpaid',
@@ -192,6 +210,8 @@ export type PolicyParamKind = 'integer' | 'boolean' | 'text';
 
 export function paramKind(key: string): PolicyParamKind {
   if (FLAG_KEYS.has(key) || key.startsWith('block_')) return 'boolean';
+  if (FACTOR_KEYS.has(key)) return 'text';
+  if (PICKUP_TIME_KEYS.has(key)) return 'text';
   if (DAY_KEYS.has(key) || WINDOW_DAY_KEYS.has(key) || HOUR_KEYS.has(key) || COUNT_KEYS.has(key) || FEE_KEYS.has(key)) {
     return 'integer';
   }
@@ -201,6 +221,10 @@ export function paramKind(key: string): PolicyParamKind {
 export function isVisiblePolicyParameter(type: PolicyType, key: string): boolean {
   if (type === 'BorrowLimit' && ['max_books_student', 'max_books_lecturer', 'exception_note'].includes(key)) return false;
   if (type === 'Renewal' && ['renewal_days_vi', 'renewal_days_foreign', 'renewal_days_en'].includes(key)) return false;
+  if (type === 'FineFee') {
+    const normalized = key.trim().toLowerCase();
+    return FINE_FEE_PARAMETER_KEYS.has(normalized) && !LEGACY_COMPENSATION_KEYS.has(normalized);
+  }
   return true;
 }
 
@@ -222,12 +246,14 @@ export function policyParameterLabel(type: PolicyType, key: string, savedLabel?:
     renewal_days_en: 'Số ngày mỗi lần gia hạn',
     pickup_slot_minutes: 'Thời lượng mỗi khung nhận sách (phút)',
     pickup_days_ahead: 'Số ngày được đặt lịch trước',
+    pickup_morning_start_time: 'Buổi sáng · giờ bắt đầu',
+    pickup_morning_end_time: 'Buổi sáng · giờ kết thúc',
+    pickup_afternoon_start_time: 'Buổi chiều · giờ bắt đầu',
+    pickup_afternoon_end_time: 'Buổi chiều · giờ kết thúc',
     pickup_capacity_per_slot: 'Số lượt nhận sách tối đa mỗi khung giờ',
-    damaged_book_fee: 'Phí hư hỏng nhẹ (đồng)',
-    lost_fee: 'Phí hư nặng / mất sách (đồng)',
-    lost_book_fee: 'Phí hư nặng / mất sách (đồng)',
     overdue_fee_per_day: 'Phạt quá hạn mỗi ngày (đồng)',
-    damage_compensation_factor: 'Hệ số bồi thường sách mất',
+    light_damage_compensation_factor: 'Hệ số bồi thường sách hư hỏng nhẹ',
+    severe_damage_compensation_factor: 'Hệ số bồi thường sách hư hỏng nặng',
     lost_book_compensation_factor: 'Hệ số bồi thường sách mất',
   };
   if (knownLabels[key]) return knownLabels[key];
@@ -236,6 +262,8 @@ export function policyParameterLabel(type: PolicyType, key: string, savedLabel?:
 }
 
 export function paramLimits(key: string): { min: number; max: number } {
+  if (FACTOR_KEYS.has(key)) return { min: 0.01, max: 100 };
+  if (key === 'pickup_days_ahead') return { min: 1, max: 365 };
   if (WINDOW_DAY_KEYS.has(key)) return { min: 0, max: 365 };
   if (DAY_KEYS.has(key)) return { min: 1, max: 365 };
   if (HOUR_KEYS.has(key)) return { min: 1, max: 720 };
@@ -245,6 +273,7 @@ export function paramLimits(key: string): { min: number; max: number } {
 }
 
 export function paramHint(key: string): string {
+  if (PICKUP_TIME_KEYS.has(key)) return 'Nhập giờ theo định dạng HH:mm. Thời gian buổi sáng phải đứng trước buổi chiều.';
   if (FEE_KEYS.has(key)) return 'Nhập số nguyên dương (VND). Xóa ô rồi gõ số mới nếu cần đổi.';
   if (DAY_KEYS.has(key) || WINDOW_DAY_KEYS.has(key)) return 'Nhập số nguyên dương. Có thể xóa giá trị cũ rồi nhập số mới.';
   if (HOUR_KEYS.has(key) || COUNT_KEYS.has(key)) return 'Nhập số nguyên dương hợp lệ.';
@@ -257,14 +286,8 @@ function isIntInRange(value: string, min: number, max: number): boolean {
   return Number.isInteger(number) && number >= min && number <= max;
 }
 
-export function policyFeeWarning(type: PolicyType, parameters: PolicyParameter[]): string | null {
-  if (type !== 'FineFee') return null;
-  const values = new Map(parameters.map(item => [item.key, item.value.trim()]));
-  const light = Number(values.get('damage_fee') || values.get('damaged_book_fee'));
-  const severe = Number(values.get('lost_book_fee') || values.get('lost_fee'));
-  return light > 0 && severe > 0 && severe < light
-    ? 'Phí hư nặng / mất sách đang thấp hơn phí hư hỏng nhẹ. Hãy kiểm tra lại trước khi áp dụng chính sách.'
-    : null;
+export function policyFeeWarning(_type: PolicyType, _parameters: PolicyParameter[]): string | null {
+  return null;
 }
 
 export function validatePolicyForm(form: FormState): string | null {
@@ -274,10 +297,11 @@ export function validatePolicyForm(form: FormState): string | null {
     const value = parameter.value.trim();
     if (!value) continue;
     const kind = paramKind(parameter.key);
-    if (kind === 'integer') {
+    if (kind === 'integer' || FACTOR_KEYS.has(parameter.key)) {
       const { min, max } = paramLimits(parameter.key);
-      if (!isIntInRange(value, min, max)) {
-        return `${parameter.label || parameter.key}: nhập số nguyên từ ${min} đến ${max}.`;
+      const numeric = Number(value);
+      if (!Number.isFinite(numeric) || numeric < min || numeric > max || (!FACTOR_KEYS.has(parameter.key) && !isIntInRange(value, min, max))) {
+        return `${parameter.label || parameter.key}: nhập số ${FACTOR_KEYS.has(parameter.key) ? 'thập phân ' : 'nguyên '}từ ${min} đến ${max}.`;
       }
     }
     if (kind === 'boolean' && !['true', 'false', '1', '0'].includes(value.toLowerCase())) {
@@ -287,6 +311,25 @@ export function validatePolicyForm(form: FormState): string | null {
   }
   if (form.status === 'Active' && form.policyType === 'BorrowDuration' && !hasMaxDays) {
     return 'Vui lòng nhập số ngày mượn (số nguyên dương).';
+  }
+  if (form.status === 'Active' && form.policyType === 'Reservation') {
+    const values = new Map(form.parameters.map((parameter) => [parameter.key, parameter.value.trim()]));
+    const daysAhead = Number(values.get('pickup_days_ahead'));
+    if (!Number.isInteger(daysAhead) || daysAhead < 1 || daysAhead > 365)
+      return 'Số ngày đặt lịch nhận sách phải từ 1 đến 365.';
+    const timeKeys = [...PICKUP_TIME_KEYS];
+    for (const key of timeKeys) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.get(key) ?? ''))
+        return `${policyParameterLabel('Reservation', key)}: nhập giờ theo định dạng HH:mm.`;
+    }
+    const toMinutes = (key: string) => {
+      const [hours, minutes] = (values.get(key) ?? '').split(':').map(Number);
+      return hours * 60 + minutes;
+    };
+    if (!(toMinutes('pickup_morning_start_time') < toMinutes('pickup_morning_end_time')
+      && toMinutes('pickup_morning_end_time') <= toMinutes('pickup_afternoon_start_time')
+      && toMinutes('pickup_afternoon_start_time') < toMinutes('pickup_afternoon_end_time')))
+      return 'Khung giờ phải theo thứ tự: bắt đầu sáng < kết thúc sáng ≤ bắt đầu chiều < kết thúc chiều.';
   }
   return null;
 }
@@ -303,6 +346,7 @@ export const emptyForm = (type: PolicyType = 'BorrowLimit'): FormState => ({
 });
 
 export function formFromDetail(data: PolicyDetail): FormState {
+  const normalizedKey = (key: string) => key.trim().toLowerCase();
   const legacyRenewalDays = data.parameters
     .filter((parameter) => ['renewal_days_vi', 'renewal_days_foreign', 'renewal_days_en'].includes(parameter.key) && /^\d+$/.test(parameter.value))
     .map((parameter) => Number(parameter.value));
@@ -321,7 +365,7 @@ export function formFromDetail(data: PolicyDetail): FormState {
     priority: data.priority,
     overridesGeneral: data.overridesGeneral,
     parameters: DEFAULT_PARAMS[data.policyType].map((defaultParameter) => {
-      const configured = data.parameters.find((parameter) => parameter.key === defaultParameter.key);
+      const configured = data.parameters.find((parameter) => normalizedKey(parameter.key) === normalizedKey(defaultParameter.key));
       return configured
         ? {
           ...defaultParameter,
@@ -332,10 +376,14 @@ export function formFromDetail(data: PolicyDetail): FormState {
         }
         : { ...defaultParameter, value: data.policyType === 'BorrowLimit' && defaultParameter.key === 'max_books'
           ? savedMaxBooks
-          : data.policyType === 'Renewal' && defaultParameter.key === 'renewal_days' ? savedRenewalDays : '' };
+          : data.policyType === 'Renewal' && defaultParameter.key === 'renewal_days' ? savedRenewalDays
+            : data.policyType === 'Reservation' && (defaultParameter.key === 'pickup_days_ahead' || PICKUP_TIME_KEYS.has(defaultParameter.key))
+              ? defaultParameter.value : '' };
     }).concat(data.parameters
       .filter((parameter) => isVisiblePolicyParameter(data.policyType, parameter.key)
-        && !DEFAULT_PARAMS[data.policyType].some((defaultParameter) => defaultParameter.key === parameter.key))
+        && !DEFAULT_PARAMS[data.policyType].some((defaultParameter) =>
+          normalizedKey(defaultParameter.key) === normalizedKey(parameter.key)
+          || (!!parameter.label?.trim() && normalizedKey(defaultParameter.label ?? '') === normalizedKey(parameter.label))))
       .map((parameter) => ({ key: parameter.key, value: parameter.value, label: parameter.label ?? undefined }))),
     targets: data.policyType === 'CategoryOverride' && data.targets.length
       ? data.targets.map((t) => ({ ...t }))
@@ -377,8 +425,6 @@ export function buildSummaryCards(parameters: PolicyParameter[]): SummaryCard[] 
   take('max_renewals', 'lần', 'Số lần gia hạn tối đa');
   take('renewal_days', 'ngày', 'Số ngày mỗi lần gia hạn');
   take('overdue_fee_per_day', 'đ/ngày', 'Phạt quá hạn', formatFee);
-  take('damage_fee', 'đ', 'Phí hư hỏng nhẹ', formatFee);
-  take('lost_book_fee', 'đ', 'Phí hư nặng / mất sách', formatFee);
   take('external_borrow_fee', 'đ/cuốn', 'Phí mượn ngoài trường', formatFee);
   take('external_renewal_fee', 'đ/lần', 'Phí gia hạn ngoài trường', formatFee);
   take('hold_hours', 'giờ', 'Thời gian giữ sách');

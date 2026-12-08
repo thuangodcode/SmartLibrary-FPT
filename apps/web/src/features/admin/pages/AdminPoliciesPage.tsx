@@ -661,7 +661,8 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
             )}
             <label className="pol-form-wide">Mô tả / lưu ý<textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
           </div>
-          {form.policyType === 'FineFee' && <p className="pol-field-hint">Hai mức bồi thường cố định: hư nhẹ và hư nặng/mất sách. Thay đổi chỉ áp dụng khi lập phí mới; số tiền trên khoản phí đã lập được giữ nguyên.</p>}
+          {form.policyType === 'FineFee' && <p className="pol-field-hint">Tiền bồi thường = mệnh giá sách × hệ số riêng cho hư hỏng nhẹ, hư hỏng nặng hoặc mất sách. Ví dụ sách 100.000đ, hệ số 1.5 thì bồi thường 150.000đ. Thay đổi hệ số chỉ áp dụng cho hồ sơ xác nhận sau đó.</p>}
+          {form.policyType === 'Reservation' && <p className="pol-field-hint">Các giá trị này áp dụng trực tiếp cho lịch nhận sách mới: số ngày được đặt trước và giờ bắt đầu/kết thúc từng buổi. Khung giờ buổi sáng phải kết thúc trước hoặc đúng giờ bắt đầu buổi chiều.</p>}
           {form.policyType === 'BorrowDuration' && <p className="pol-field-hint">Phí mượn ngoài trường áp dụng cho mỗi lượt mượn của độc giả External; Student và Lecturer được miễn. Thay đổi mức phí chỉ áp dụng cho lượt mượn phát sinh sau khi policy có hiệu lực.</p>}
           {policyFeeWarning(form.policyType, form.parameters) && <p className="pol-empty--error" role="alert">{policyFeeWarning(form.policyType, form.parameters)}</p>}
           {form.policyType === 'Renewal' && <p className="pol-field-hint">Phí gia hạn ngoài trường áp dụng mỗi lần cho độc giả External; Student và Lecturer được miễn. Thay đổi chỉ áp dụng cho lần gia hạn mới. “Không gia hạn khi quá hạn” áp dụng cho cả độc giả và thủ thư; hạn trả tính theo ngày Việt Nam.</p>}
@@ -670,6 +671,8 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
             {form.parameters.map((p, idx) => {
               const kind = paramKind(p.key);
               const isMoney = isMoneyPolicyParameter(p.key);
+              const isFactor = ['light_damage_compensation_factor', 'severe_damage_compensation_factor', 'lost_book_compensation_factor'].includes(p.key);
+              const isPickupTime = ['pickup_morning_start_time', 'pickup_morning_end_time', 'pickup_afternoon_start_time', 'pickup_afternoon_end_time'].includes(p.key);
               const limits = paramLimits(p.key);
               return (
                 <label key={p.key}>
@@ -692,7 +695,15 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
                       onChange={(e) => setParam(idx, isMoney ? e.target.value.replace(/\D/g, '') : e.target.value)}
                     />
                   ) : (
-                    <input value={p.value} onChange={(e) => setParam(idx, e.target.value)} />
+                    <input
+                      type={isFactor ? 'number' : isPickupTime ? 'time' : 'text'}
+                      min={isFactor ? limits.min : undefined}
+                      max={isFactor ? limits.max : undefined}
+                      step={isFactor ? '0.01' : undefined}
+                      value={p.value}
+                      placeholder={isFactor ? 'Ví dụ: 1.5' : undefined}
+                      onChange={(e) => setParam(idx, e.target.value)}
+                    />
                   )}
                 </label>
               );

@@ -858,9 +858,9 @@ public class CirculationRepository : ICirculationRepository
         };
         var policies = await _db.PolicyRules.AsNoTracking()
             .Include(x => x.Parameters)
-            .Where(x => requiredTypes.Contains(x.PolicyType) && x.Status == PolicyRuleStatus.Active)
-            .Where(x => x.EffectiveFrom == null || x.EffectiveFrom <= now)
-            .Where(x => x.EffectiveTo == null || x.EffectiveTo >= now)
+            .Where(x => requiredTypes.Contains(x.PolicyType) && x.Status == PolicyRuleStatus.Active
+                && (x.EffectiveFrom == null || x.EffectiveFrom <= now)
+                && (x.EffectiveTo == null || x.EffectiveTo >= now))
             .OrderByDescending(x => x.Priority)
             .ToListAsync(ct);
         var parameters = policies
@@ -901,14 +901,19 @@ public class CirculationRepository : ICirculationRepository
             SelfRenewAfterDays = ReadInt(renewal, "self_renew_after_days") ?? 1,
             TextbookRequiresApproval = ReadBool(renewal, "textbook_requires_approval") || ReadBool(category, "textbook_requires_approval"),
             FinePerDay = ReadInt(fine, "overdue_fee_per_day") ?? 0,
-            DamageFee = ReadInt(fine, "damage_fee") ?? ReadInt(fine, "damaged_book_fee") ?? 0,
-            LostFee = ReadInt(fine, "lost_book_fee") ?? ReadInt(fine, "lost_fee") ?? 0,
+            LightDamageCompensationFactor = ReadDecimal(fine, "light_damage_compensation_factor") ?? 0m,
+            SevereDamageCompensationFactor = ReadDecimal(fine, "severe_damage_compensation_factor") ?? 0m,
+            LostBookCompensationFactor = ReadDecimal(fine, "lost_book_compensation_factor") ?? 0m,
             RestrictIfUnpaid = !fine.ContainsKey("restrict_if_unpaid") || ReadBool(fine, "restrict_if_unpaid"),
             AllowReservation = !reservation.ContainsKey("allow_reservation") || ReadBool(reservation, "allow_reservation"),
             HoldHours = ReadInt(reservation, "hold_hours"),
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
-            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
+            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 365),
+            PickupMorningStartTime = ReadTime(reservation, "pickup_morning_start_time") ?? new TimeOnly(8, 0),
+            PickupMorningEndTime = ReadTime(reservation, "pickup_morning_end_time") ?? new TimeOnly(12, 0),
+            PickupAfternoonStartTime = ReadTime(reservation, "pickup_afternoon_start_time") ?? new TimeOnly(13, 0),
+            PickupAfternoonEndTime = ReadTime(reservation, "pickup_afternoon_end_time") ?? new TimeOnly(17, 0),
             PickupCapacityPerSlot = Math.Clamp(ReadInt(reservation, "pickup_capacity_per_slot") ?? 5, 1, 200),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
@@ -1029,6 +1034,22 @@ public class CirculationRepository : ICirculationRepository
         return null;
     }
 
+    private static TimeOnly? ReadTime(IReadOnlyDictionary<string, string> map, string key)
+        => map.TryGetValue(key, out var raw)
+            && TimeOnly.TryParseExact(raw, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+            ? value
+            : null;
+
+    private static decimal? ReadDecimal(IReadOnlyDictionary<string, string> map, string key)
+    {
+        if (!map.TryGetValue(key, out var raw)) return null;
+        if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var value))
+            return value;
+        return decimal.TryParse(raw, NumberStyles.Number, CultureInfo.GetCultureInfo("vi-VN"), out value)
+            ? value
+            : null;
+    }
+
     private static bool ReadBool(IReadOnlyDictionary<string, string> map, string key)
     {
         if (!map.TryGetValue(key, out var raw)) return false;
@@ -1097,6 +1118,7 @@ public class CirculationRepository : ICirculationRepository
             BookTitle = incident.BookCopy?.Book?.Title ?? "Sách",
             ReaderName = incident.Reader?.FullName ?? "Độc giả",
             OverdueDays = overdueDays,
+            BookPrice = incident.BookCopy?.Book?.Price,
             HasRecordedOverdueFine = hasRecordedOverdueFine,
             SuggestedOverdueFine = !hasRecordedOverdueFine && overdueDays > 0 && finePerDay > 0
                 ? CirculationRules.OverdueFineAmount(overdueDays, finePerDay)

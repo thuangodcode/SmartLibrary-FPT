@@ -1,3 +1,4 @@
+using System.Globalization;
 using SmartLibrary.Application.Features.Circulation.DTOs;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
@@ -72,6 +73,9 @@ public static class CirculationRules
     public static bool IsMorningDue(DateTime dueUtc)
         => TimeZoneInfo.ConvertTimeFromUtc(NormalizeUtc(dueUtc), LibraryTimeZone()).TimeOfDay <= TimeSpan.FromHours(12);
 
+    public static bool IsMorningDue(DateTime dueUtc, CirculationSettings settings)
+        => TimeOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(NormalizeUtc(dueUtc), LibraryTimeZone())) <= settings.PickupMorningEndTime;
+
     public static int CalendarOverdueDays(DateTime? dueUtc, DateTime returnedUtc)
     {
         if (!dueUtc.HasValue) return 0;
@@ -141,8 +145,17 @@ public static class CirculationRules
             ? "Chưa cấu hình số ngày gia hạn. Admin hãy vào Chính sách > Gia hạn."
             : null;
 
-    public static int PolicyFee(CirculationSettings settings, BookIncidentSeverity severity)
-        => severity == BookIncidentSeverity.Light ? settings.DamageFee : settings.LostFee;
+    public static decimal CompensationFactor(CirculationSettings settings, BookIncidentSeverity severity)
+        => severity switch
+        {
+            BookIncidentSeverity.Light => settings.LightDamageCompensationFactor,
+            BookIncidentSeverity.Severe => settings.SevereDamageCompensationFactor,
+            BookIncidentSeverity.Lost => settings.LostBookCompensationFactor,
+            _ => 0m
+        };
+
+    public static decimal CalculateCompensation(decimal? bookPrice, decimal factor)
+        => decimal.Round(Math.Max(0, bookPrice ?? 0) * factor, 0, MidpointRounding.AwayFromZero);
 
     public static int? MaxBooksFor(CirculationSettings settings, ReaderType? readerType)
         => readerType == ReaderType.Lecturer
@@ -154,34 +167,41 @@ public static class CirculationRules
             ? settings.PickupDeadlineHours
             : settings.HoldHours is > 0 ? settings.HoldHours.Value : 24;
 
+    public static IReadOnlyList<PickupSessionDto> PickupSessions(CirculationSettings settings) =>
+    [
+        new("morning", "Buổi sáng", settings.PickupMorningStartTime.ToString("HH:mm", CultureInfo.InvariantCulture), settings.PickupMorningEndTime.ToString("HH:mm", CultureInfo.InvariantCulture)),
+        new("afternoon", "Buổi chiều", settings.PickupAfternoonStartTime.ToString("HH:mm", CultureInfo.InvariantCulture), settings.PickupAfternoonEndTime.ToString("HH:mm", CultureInfo.InvariantCulture))
+    ];
+
     public static IReadOnlyList<PickupSlotDto> PickupSlots(CirculationSettings settings, DateTimeOffset now)
     {
         var zone = LibraryTimeZone();
         var today = TimeZoneInfo.ConvertTime(now, zone).Date;
-        var slots = new List<DateTimeOffset>();
+        var slots = new List<PickupSlotDto>();
 
-        var maxDaysAhead = Math.Clamp(settings.PickupDaysAhead, 0, 2);
+        var maxDaysAhead = Math.Clamp(settings.PickupDaysAhead, 1, 365);
         for (var offset = 0; offset <= maxDaysAhead; offset++)
         {
             var date = today.AddDays(offset);
             if (date.DayOfWeek == DayOfWeek.Sunday) continue;
 
-            // Mỗi ngày có hai buổi nhận: sáng 08:00–12:00 và chiều 13:00–17:00.
-            foreach (var (startHour, endHour) in new[] { (8, 12), (13, 17) })
+            foreach (var session in PickupSessions(settings))
             {
-                var pickupLocal = DateTime.SpecifyKind(date.AddHours(startHour), DateTimeKind.Unspecified);
+                var start = TimeOnly.ParseExact(session.StartTime, "HH:mm", CultureInfo.InvariantCulture);
+                var end = TimeOnly.ParseExact(session.EndTime, "HH:mm", CultureInfo.InvariantCulture);
+                var pickupLocal = DateTime.SpecifyKind(date.Add(start.ToTimeSpan()), DateTimeKind.Unspecified);
                 var pickupAt = new DateTimeOffset(pickupLocal, zone.GetUtcOffset(pickupLocal));
-                var sessionEndLocal = DateTime.SpecifyKind(date.AddHours(endHour), DateTimeKind.Unspecified);
+                var sessionEndLocal = DateTime.SpecifyKind(date.Add(end.ToTimeSpan()), DateTimeKind.Unspecified);
                 var sessionEnd = new DateTimeOffset(sessionEndLocal, zone.GetUtcOffset(sessionEndLocal));
                 if (now < sessionEnd)
                 {
-                    slots.Add(pickupAt);
+                    slots.Add(new PickupSlotDto(pickupAt, 0, 0, session.Key));
                 }
             }
         }
 
         var capacity = Math.Max(1, settings.PickupCapacityPerSlot);
-        return slots.Select(pickupAt => new PickupSlotDto(pickupAt, capacity, capacity)).ToList();
+        return slots.Select(slot => slot with { RemainingCapacity = capacity, Capacity = capacity }).ToList();
     }
 
     public static bool IsPickupSlot(CirculationSettings settings, DateTimeOffset pickupAt, DateTimeOffset now)
@@ -193,22 +213,29 @@ public static class CirculationRules
         return local.Hour < 12;
     }
 
-    public static DateTime CalculateDueDate(DateTime baseDateUtc, int borrowDays, bool isMorning)
+    public static bool IsMorning(DateTime timeUtc, CirculationSettings settings)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(NormalizeUtc(timeUtc), LibraryTimeZone());
+        var time = TimeOnly.FromDateTime(local);
+        return time >= settings.PickupMorningStartTime && time < settings.PickupMorningEndTime;
+    }
+
+    public static DateTime CalculateDueDate(DateTime baseDateUtc, int borrowDays, bool isMorning, CirculationSettings settings)
     {
         var zone = LibraryTimeZone();
         var baseDateLocal = TimeZoneInfo.ConvertTimeFromUtc(baseDateUtc, zone);
         var dueDay = baseDateLocal.Date.AddDays(borrowDays);
-        // Buổi sáng: hạn trả trước 12h00; Buổi chiều: hạn trả trước 17h00
-        var dueLocal = dueDay.AddHours(isMorning ? 12 : 17);
+        var dueLocal = dueDay.Add((isMorning ? settings.PickupMorningEndTime : settings.PickupAfternoonEndTime).ToTimeSpan());
         return TimeZoneInfo.ConvertTimeToUtc(dueLocal, zone);
     }
 
-    public static DateTime GetPickupDeadlineUtc(DateTime pickupAtUtc)
+    public static DateTime GetPickupDeadlineUtc(DateTime pickupAtUtc, CirculationSettings settings)
     {
         var zone = LibraryTimeZone();
         var local = TimeZoneInfo.ConvertTimeFromUtc(pickupAtUtc, zone);
-        var endHour = local.Hour < 12 ? 12 : 17;
-        var endLocal = local.Date.AddHours(endHour);
+        var time = TimeOnly.FromDateTime(local);
+        var end = time < settings.PickupAfternoonStartTime ? settings.PickupMorningEndTime : settings.PickupAfternoonEndTime;
+        var endLocal = local.Date.Add(end.ToTimeSpan());
         return TimeZoneInfo.ConvertTimeToUtc(endLocal, zone);
     }
 
@@ -291,21 +318,26 @@ public static class CirculationRules
         BookIncidentKind kind,
         BookIncidentStatus status,
         BookIncidentSeverity severity,
-        int damageFee,
-        int lostFee)
+        decimal lightDamageCompensationFactor,
+        decimal severeDamageCompensationFactor,
+        decimal lostBookCompensationFactor,
+        decimal? bookPrice)
     {
         if (status != BookIncidentStatus.PendingReview)
             return "Hồ sơ này không còn chờ xác nhận.";
         if (kind == BookIncidentKind.Lost && severity != BookIncidentSeverity.Lost)
             return "Hồ sơ thất lạc: xác nhận mất sách sau khi đối chiếu bản sao và phiếu mượn, hoặc từ chối nếu tìm thấy sách.";
+        if (severity is BookIncidentSeverity.Light or BookIncidentSeverity.Severe or BookIncidentSeverity.Lost
+            && !bookPrice.HasValue)
+            return "Chưa có mệnh giá sách hợp lệ. Hãy cập nhật giá sách trước khi xác nhận bồi thường.";
         return severity switch
         {
-            BookIncidentSeverity.Light when damageFee <= 0
-                => "Chưa cấu hình phí phạt sách hỏng. Admin hãy vào Chính sách > Phí phạt và đặt damage_fee.",
-            BookIncidentSeverity.Severe when lostFee <= 0
-                => "Chưa cấu hình phí phạt sách mất/hư nặng. Admin hãy vào Chính sách > Phí phạt và đặt lost_book_fee.",
-            BookIncidentSeverity.Lost when lostFee <= 0
-                => "Chưa cấu hình phí phạt sách mất. Admin hãy vào Chính sách > Phí phạt và đặt lost_book_fee.",
+            BookIncidentSeverity.Light when lightDamageCompensationFactor <= 0
+                => "Chưa cấu hình hệ số bồi thường hư hỏng nhẹ trong Chính sách > Phí phạt.",
+            BookIncidentSeverity.Severe when severeDamageCompensationFactor <= 0
+                => "Chưa cấu hình hệ số bồi thường hư hỏng nặng trong Chính sách > Phí phạt.",
+            BookIncidentSeverity.Lost when lostBookCompensationFactor <= 0
+                => "Chưa cấu hình hệ số bồi thường mất sách trong Chính sách > Phí phạt.",
             BookIncidentSeverity.Unknown
                 => "Chọn mức độ: hư hỏng nhẹ, hư hỏng nặng hoặc mất sách.",
             _ => null
@@ -313,7 +345,13 @@ public static class CirculationRules
     }
 
     public static decimal CompensationAmount(BookIncidentSeverity severity, decimal? replacementValue, decimal? assessedFee)
-        => decimal.Round(severity == BookIncidentSeverity.Light ? assessedFee ?? 0 : replacementValue ?? 0, 0);
+        => decimal.Round(severity switch
+        {
+            BookIncidentSeverity.Light => assessedFee ?? 0,
+            // Older severe-damage incidents saved their computed fee in ReplacementValue.
+            BookIncidentSeverity.Severe => assessedFee ?? replacementValue ?? 0,
+            _ => replacementValue ?? 0
+        }, 0);
 
     public static string CompensationReason(BookIncidentSeverity severity)
         => severity == BookIncidentSeverity.Lost ? CompensationLostPrefix : CompensationDamagePrefix;
@@ -343,7 +381,8 @@ public static class CirculationRules
     }
 
     public static BookIncident CreatePendingIncident(
-        Guid loanId, Guid copyId, Guid readerId, BookCondition condition, Guid reportedBy)
+        Guid loanId, Guid copyId, Guid readerId, BookCondition condition, Guid reportedBy,
+        BookIncidentSeverity severity = BookIncidentSeverity.Unknown)
     {
         var lost = condition == BookCondition.Lost;
         return new BookIncident
@@ -352,7 +391,7 @@ public static class CirculationRules
             BookCopyId = copyId,
             ReaderId = readerId,
             Kind = lost ? BookIncidentKind.Lost : BookIncidentKind.Damage,
-            Severity = lost ? BookIncidentSeverity.Lost : BookIncidentSeverity.Unknown,
+            Severity = lost ? BookIncidentSeverity.Lost : severity,
             Status = BookIncidentStatus.PendingReview,
             Description = lost ? LostNote : DamagedNote,
             ReportedBy = reportedBy == Guid.Empty ? null : reportedBy

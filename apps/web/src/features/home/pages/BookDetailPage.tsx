@@ -32,6 +32,20 @@ interface PickupSlot {
   pickupAt: string;
   remainingCapacity: number;
   capacity: number;
+  sessionKey: string;
+}
+
+interface PickupSession {
+  key: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+}
+
+interface PickupSchedule {
+  daysAhead: number;
+  sessions: PickupSession[];
+  slots: PickupSlot[];
 }
 
 interface MyBookReservation {
@@ -46,10 +60,6 @@ const pickupLocalDate = (pickupAt: string) => {
     .formatToParts(new Date(pickupAt));
   return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}-${parts.find((part) => part.type === 'day')?.value}`;
 };
-
-const pickupLocalHour = (pickupAt: string) => Number(new Intl.DateTimeFormat('en-US', {
-  timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23',
-}).format(new Date(pickupAt)));
 
 const BookDetailPage = () => {
   const { bookId = '' } = useParams<{ bookId: string }>();
@@ -81,6 +91,8 @@ const BookDetailPage = () => {
   });
   const [draft, setDraft] = useState<ReviewDraft>({ reviewId: '', rating: 5, comment: '' });
   const [pickupSlots, setPickupSlots] = useState<PickupSlot[]>([]);
+  const [pickupSessions, setPickupSessions] = useState<PickupSession[]>([]);
+  const [pickupDaysAhead, setPickupDaysAhead] = useState(2);
   const [pickupSlotsVersion, setPickupSlotsVersion] = useState(0);
   const [selectedPickupAt, setSelectedPickupAt] = useState('');
   const [pickupModalOpen, setPickupModalOpen] = useState(false);
@@ -143,14 +155,16 @@ const BookDetailPage = () => {
           headers: { Authorization: ['Bearer', accessToken].join(' ') },
           signal: controller.signal,
         });
-        const result = await parseApiResponse<ApiEnvelope<PickupSlot[]>>(response);
-        if (!response.ok || !result?.success || !Array.isArray(result.data)) {
+        const result = await parseApiResponse<ApiEnvelope<PickupSchedule>>(response);
+        if (!response.ok || !result?.success || !Array.isArray(result.data?.slots) || !Array.isArray(result.data?.sessions)) {
           throw new Error(result?.error || 'Không tải được lịch nhận sách.');
         }
-        setPickupSlots(result.data);
-        setSelectedPickupAt((current) => result.data?.some((slot) => slot.pickupAt === current)
+        setPickupSlots(result.data.slots);
+        setPickupSessions(result.data.sessions);
+        setPickupDaysAhead(result.data.daysAhead);
+        setSelectedPickupAt((current) => result.data?.slots.some((slot) => slot.pickupAt === current)
           ? current
-          : result.data?.[0]?.pickupAt ?? '');
+          : result.data?.slots[0]?.pickupAt ?? '');
       } catch (caught) {
         if (!controller.signal.aborted) {
           setPickupSlotsError(caught instanceof Error ? caught.message : 'Không tải được lịch nhận sách.');
@@ -373,14 +387,14 @@ const BookDetailPage = () => {
                     <label className="book-detail-pickup-label">Ngày đến nhận sách</label>
                     <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupModalOpen(true)} disabled={loadingPickupSlots || pickupSlots.length === 0}>
                       <CalendarDays size={18} />
-                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
+                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${(() => { const session = pickupSessions.find((item) => item.key === pickupSlots.find((slot) => slot.pickupAt === selectedPickupAt)?.sessionKey); return session ? `${session.name} (${session.startTime}–${session.endTime})` : ''; })()}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
                       <ArrowRight size={17} />
                     </button>
                     {pickupSlotsError && <div className="book-detail-pickup-error" role="alert">
                       <p>Không tải được lịch nhận sách. Vui lòng thử lại.</p>
                       <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupSlotsVersion((version) => version + 1)}>Tải lại lịch nhận</button>
                     </div>}
-                    <p className="book-detail-pickup-note">Thời gian nhận sách: 08:00–12:00 và 13:00–17:00 · Có thể đặt lịch nhận trong tối đa 2 ngày tới. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
+                    <p className="book-detail-pickup-note">Có thể đặt lịch nhận trước tối đa {pickupDaysAhead} ngày. Thời gian từng buổi do thư viện cấu hình. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
                   </>
                 )}
                 <div className="book-detail-circulation-actions">
@@ -568,17 +582,15 @@ const BookDetailPage = () => {
             {selectedPickupDate && <>
               <p className="book-pickup-step">2. Chọn buổi nhận</p>
               <div className="book-pickup-session-grid">
-                {(['morning', 'afternoon'] as const).map((period) => {
+                {pickupSessions.map((session) => {
                   const slot = pickupSlots.find((item) => {
-                    const date = pickupLocalDate(item.pickupAt);
-                    const hour = pickupLocalHour(item.pickupAt);
-                    return date === selectedPickupDate && (period === 'morning' ? hour < 12 : hour >= 12);
+                    return pickupLocalDate(item.pickupAt) === selectedPickupDate && item.sessionKey === session.key;
                   });
                   const isAvailable = Boolean(slot && slot.remainingCapacity > 0);
                   const selected = selectedPickupAt === slot?.pickupAt;
-                  return <button type="button" key={period} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
-                    <strong>{period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}</strong>
-                    <span>{period === 'morning' ? '08:00–12:00' : '13:00–17:00'}</span>
+                  return <button type="button" key={session.key} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
+                    <strong>{session.name}</strong>
+                    <span>{session.startTime}–{session.endTime}</span>
                   </button>;
                 })}
               </div>

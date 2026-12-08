@@ -97,7 +97,7 @@ function answerSuggestedQuestion(questionText: string, policies: ReaderPolicyAns
     const relevantKeys: Record<string, string[]> = {
       BorrowLimit: ['max_books'],
       BorrowDuration: ['max_days', 'max_days_vi', 'renewal_days', 'max_renewals'],
-      FineFee: ['overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee'],
+      FineFee: ['overdue_fee_per_day', 'light_damage_compensation_factor', 'severe_damage_compensation_factor', 'lost_book_compensation_factor'],
       Reservation: ['allow_reservation', 'hold_hours', 'pickup_deadline_hours'],
     };
     const dynamicDetails = knowledge.parameters.filter((parameter) => relevantKeys[knowledge.policyType]?.includes(parameter.key));

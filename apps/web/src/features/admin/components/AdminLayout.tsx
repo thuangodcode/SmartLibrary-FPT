@@ -30,8 +30,8 @@ import './AdminPageTypography.css';
 const navigation = [
   { label: 'Tổng quan', to: '/admin', icon: LayoutDashboard, end: true },
   { label: 'Quản lý người dùng', to: '/admin/users', icon: UsersRound, end: false },
-  { label: 'Quản lý chính sách', to: '/admin/policies', icon: FileText, end: false },
   { label: 'Quản lý quy định', to: '/admin/regulations', icon: ShieldCheck, end: false },
+  { label: 'Quản lý chính sách', to: '/admin/policies', icon: FileText, end: false },
   { label: 'Thống kê & báo cáo', to: '/admin/reports', icon: ChartNoAxesCombined, end: false },
   { label: 'Cấu hình AI', to: '/admin/ai-settings', icon: Bot, end: false },
 ];

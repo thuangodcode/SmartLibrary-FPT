@@ -22,8 +22,14 @@ public class CirculationStatsDto
     public int DueSoon { get; init; }
     public int SuggestedFinePerDay { get; init; }
     public int BorrowDays { get; set; }
-    public int DamageFee { get; set; }
-    public int LostFee { get; set; }
+    public int PickupDaysAhead { get; set; }
+    public string PickupMorningStartTime { get; set; } = "08:00";
+    public string PickupMorningEndTime { get; set; } = "12:00";
+    public string PickupAfternoonStartTime { get; set; } = "13:00";
+    public string PickupAfternoonEndTime { get; set; } = "17:00";
+    public decimal LightDamageCompensationFactor { get; set; }
+    public decimal SevereDamageCompensationFactor { get; set; }
+    public decimal LostBookCompensationFactor { get; set; }
 }
 
 public sealed record CirculationDueReminderSettingsDto(bool IsEnabled, int ReminderDays, DateTime UpdatedAt);
@@ -98,19 +104,26 @@ public record CirculationSettings
     public int SelfRenewAfterDays { get; init; } = 1;
     public bool TextbookRequiresApproval { get; init; }
     public int FinePerDay { get; init; }
-    public int DamageFee { get; init; }
-    public int LostFee { get; init; }
+    public decimal LightDamageCompensationFactor { get; init; }
+    public decimal SevereDamageCompensationFactor { get; init; }
+    public decimal LostBookCompensationFactor { get; init; }
     public bool RestrictIfUnpaid { get; init; } = true;
     public bool AllowReservation { get; init; } = true;
     public int? HoldHours { get; init; }
     public int PickupDeadlineHours { get; init; } = 24;
     public int PickupSlotMinutes { get; init; } = 30;
     public int PickupDaysAhead { get; init; } = 14;
+    public TimeOnly PickupMorningStartTime { get; init; } = new(8, 0);
+    public TimeOnly PickupMorningEndTime { get; init; } = new(12, 0);
+    public TimeOnly PickupAfternoonStartTime { get; init; } = new(13, 0);
+    public TimeOnly PickupAfternoonEndTime { get; init; } = new(17, 0);
     public int PickupCapacityPerSlot { get; init; } = 5;
     public bool BlockBorrowIfOverdue { get; init; } = true;
 }
 
-public record PickupSlotDto(DateTimeOffset PickupAt, int RemainingCapacity, int Capacity);
+public sealed record PickupSessionDto(string Key, string Name, string StartTime, string EndTime);
+public record PickupSlotDto(DateTimeOffset PickupAt, int RemainingCapacity, int Capacity, string SessionKey);
+public sealed record PickupScheduleDto(int DaysAhead, IReadOnlyList<PickupSessionDto> Sessions, IReadOnlyList<PickupSlotDto> Slots);
 
 public sealed record CirculationReminderDto(
     Guid ReaderId, Guid EntityId, Guid BookId, string BookTitle, DateTime? DueAt);
@@ -140,6 +153,7 @@ public record CirculationIncidentDto
     public string BookTitle { get; init; } = string.Empty;
     public string ReaderName { get; init; } = string.Empty;
     public int OverdueDays { get; init; }
+    public decimal? BookPrice { get; init; }
     public decimal? SuggestedOverdueFine { get; init; }
     public bool HasRecordedOverdueFine { get; init; }
     public decimal? ReplacementValue { get; init; }

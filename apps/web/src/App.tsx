@@ -209,6 +209,8 @@ function App() {
         <Route path="policies/:policyCode" element={<AdminPoliciesPage mode="view" />} />
         <Route path="regulations" element={<AdminRegulationsPage />} />
         <Route path="regulations/create" element={<AdminRegulationsPage mode="create" />} />
+        <Route path="regulations/pickup-schedule" element={<AdminRegulationsPage mode="pickup-view" />} />
+        <Route path="regulations/pickup-schedule/edit" element={<AdminRegulationsPage mode="pickup-edit" />} />
         <Route path="regulations/:regulationId/edit" element={<AdminRegulationsPage mode="edit" />} />
         <Route path="regulations/:regulationId" element={<AdminRegulationsPage mode="view" />} />
         <Route path="ai-settings" element={<AdminAiSettingsPage />} />

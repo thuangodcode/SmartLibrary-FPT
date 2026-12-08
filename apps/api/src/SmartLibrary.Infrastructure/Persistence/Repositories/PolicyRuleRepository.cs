@@ -47,8 +47,13 @@ public class PolicyRuleRepository : IPolicyRuleRepository
 
         var total = await query.CountAsync(ct);
 
-        var items = await query
-            .OrderByDescending(p => p.UpdatedAt)
+        var isRegulationList = allowedTypes is { Count: > 0 }
+            && allowedTypes.All(PolicyRuleKinds.IsRegulation);
+        var orderedQuery = isRegulationList
+            ? query.OrderBy(p => p.Code.Length).ThenBy(p => p.Code)
+            : query.OrderByDescending(p => p.UpdatedAt);
+
+        var items = await orderedQuery
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(p => new PolicyRuleListItemDto

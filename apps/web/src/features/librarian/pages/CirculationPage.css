@@ -2227,6 +2227,10 @@
   margin-top: 14px;
 }
 
+.circ-return-reader-grid--reader {
+  grid-template-columns: minmax(240px, 600px);
+}
+
 .circ-return-condition-field {
   margin: 0;
 }
