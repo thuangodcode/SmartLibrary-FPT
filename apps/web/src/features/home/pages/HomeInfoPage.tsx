@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Search,
   Calendar,
@@ -62,7 +62,6 @@ const pageCopy: Record<HomeInfoSection, { title: string; description: string }> 
 const HomeInfoPage: React.FC<{ section: HomeInfoSection }> = ({ section }) => {
   const { title, description } = pageCopy[section];
   const navigate = useNavigate();
-  const location = useLocation();
   const [borrowLimitAnswer, setBorrowLimitAnswer] = useState<string | null>(null);
 
   useEffect(() => {
