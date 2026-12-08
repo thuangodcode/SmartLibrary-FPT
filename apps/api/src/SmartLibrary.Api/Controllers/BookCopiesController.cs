@@ -388,8 +388,11 @@ public class BookCopiesController : ControllerBase
         var book = await _db.Books.AsNoTracking().Where(item => item.Id == bookId && !item.IsDeleted)
             .Select(item => new { item.Id, item.Title, item.Code, CategoryIds = item.Categories.Where(category => !category.IsDeleted).Select(category => category.Id).ToArray(), Categories = item.Categories.Where(category => !category.IsDeleted).Select(category => category.Name).ToArray() }).FirstOrDefaultAsync(ct);
         if (book is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy đầu sách."));
+        // Keep captured IDs as List<Guid>: array.Contains can bind to
+        // ReadOnlySpan on .NET 10, which EF Core 9 cannot parameterize.
+        var bookCategoryIds = book.CategoryIds.ToList();
         var suggestedLocations = await _db.StorageShelfCategories.AsNoTracking()
-            .Where(assignment => book.CategoryIds.Contains(assignment.CategoryId))
+            .Where(assignment => bookCategoryIds.Contains(assignment.CategoryId))
             .Join(_db.StorageShelves.AsNoTracking().Where(shelf => !shelf.IsDeleted), assignment => assignment.ShelfId, shelf => shelf.Id,
                 (assignment, shelf) => new { shelf.Name, shelf.Capacity })
             .ToListAsync(ct);
@@ -430,8 +433,8 @@ public class BookCopiesController : ControllerBase
         var shelfName = name!;
         if (await _db.StorageShelves.AnyAsync(shelf => !shelf.IsDeleted && shelf.Name.ToLower() == shelfName.ToLower(), ct))
             return Conflict(ApiResponse<object>.Fail("Tên kệ này đã được sử dụng."));
-        var categoryIds = request.CategoryIds?.Distinct().ToArray() ?? [];
-        if (categoryIds.Length > 0 && await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct) != categoryIds.Length)
+        var categoryIds = request.CategoryIds?.Distinct().ToList() ?? [];
+        if (categoryIds.Count > 0 && await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct) != categoryIds.Count)
             return BadRequest(ApiResponse<object>.Fail("Một hoặc nhiều danh mục không còn hợp lệ."));
         var shelf = new StorageShelf { Id = Guid.NewGuid(), Name = shelfName, Capacity = request.Capacity };
         _db.StorageShelves.Add(shelf);
@@ -456,11 +459,11 @@ public class BookCopiesController : ControllerBase
         var occupied = await _db.BookCopies.CountAsync(copy => !copy.IsDeleted && copy.Location == shelf.Name, ct);
         if (request.Capacity < occupied)
             return Conflict(ApiResponse<object>.Fail($"Kệ đang có {occupied} bản sao; sức chứa mới không thể thấp hơn số này."));
-        var categoryIds = request.CategoryIds?.Distinct().ToArray() ?? [];
-        if (categoryIds.Length > 0)
+        var categoryIds = request.CategoryIds?.Distinct().ToList() ?? [];
+        if (categoryIds.Count > 0)
         {
             var validCategoryCount = await _db.Categories.CountAsync(category => !category.IsDeleted && categoryIds.Contains(category.Id), ct);
-            if (validCategoryCount != categoryIds.Length)
+            if (validCategoryCount != categoryIds.Count)
                 return BadRequest(ApiResponse<object>.Fail("Một hoặc nhiều danh mục không còn hợp lệ."));
         }
         var currentShelfCategories = await _db.StorageShelfCategories.Where(item => item.ShelfId == shelf.Id).ToListAsync(ct);
