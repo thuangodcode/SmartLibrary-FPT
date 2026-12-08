@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
+import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
 import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
@@ -362,8 +363,18 @@ function DebouncedSearchInput({
 }
 
 function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: CirculationStats | null; loading?: boolean }) {
+  const navigate = useNavigate();
   const current = TABS.find((item) => item.id === tab)!;
   const HeroIcon = TAB_ICONS[tab];
+  const statTargets: Record<CirculationTab, CirculationTab> = {
+    loans: 'loans',
+    return: 'return',
+    reservations: 'reservations',
+    overdue: 'overdue',
+    fines: 'fines',
+  };
+  const statLabels = ['Đang mượn', 'Đã trả', 'Quá hạn', 'Tổng phí đã thu'];
+  const openStat = (target: CirculationTab) => navigate(target === 'loans' ? `${tabPath(target)}?view=list` : tabPath(target));
   return (
     <>
       <nav className="circ-crumb" aria-label="Breadcrumb">
@@ -383,41 +394,43 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
           <p>{current.description}</p>
         </div>
       </header>
-      <section className="circ-stats" aria-label="Chỉ số mượn trả">
-        <article className="circ-stat circ-stat--borrow">
+      <section className={`circ-stats${tab === 'fines' ? ' circ-stats--fines' : ''}`} aria-label="Chỉ số mượn trả">
+        <article className="circ-stat circ-stat--borrow" role="link" tabIndex={0} aria-label={`${statLabels[0]}: mở danh sách mượn sách`} onClick={() => openStat(statTargets.loans)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.loans); } }}>
           <span><BookOpen size={18} /></span>
           <div>
             <small>Đang mượn</small>
-            <strong>{loading ? '—' : (stats?.borrowed ?? 0)}</strong>
-            <em>{stats ? formatDelta(stats.borrowedDelta) : 'Đang tải...'}</em>
+            <strong>{loading ? '—' : <>{stats?.borrowed ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
+            <em>{stats ? <>{formatDelta(stats.borrowedDelta)} <span>cuốn sách</span></> : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--return">
+        <article className="circ-stat circ-stat--return" role="link" tabIndex={0} aria-label={`${statLabels[1]}: mở trang trả sách`} onClick={() => openStat(statTargets.return)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.return); } }}>
           <span><RotateCcw size={18} /></span>
           <div>
             <small>Đã trả</small>
-            <strong>{loading ? '—' : (stats?.returned ?? 0)}</strong>
-            <em>{stats ? formatDelta(stats.returnedDelta) : 'Đang tải...'}</em>
+            <strong>{loading ? '—' : <>{stats?.returned ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
+            <em>{stats ? <>{formatDelta(stats.returnedDelta)} <span>cuốn sách</span></> : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--overdue">
+        <article className="circ-stat circ-stat--overdue" role="link" tabIndex={0} aria-label={`${statLabels[2]}: mở danh sách quá hạn`} onClick={() => openStat(statTargets.overdue)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.overdue); } }}>
           <span><Clock3 size={18} /></span>
           <div>
             <small>Quá hạn</small>
-            <strong>{loading ? '—' : (stats?.overdue ?? 0)}</strong>
-            <em>{stats ? formatDelta(stats.overdueDelta) : 'Đang tải...'}</em>
+            <strong>{loading ? '—' : <>{stats?.overdue ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
+            <em>{stats ? (stats.overdueDelta === 0 ? 'Không đổi so với tuần trước' : <>{formatDelta(stats.overdueDelta)} <span>cuốn sách</span></>) : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--fine">
+        <article className="circ-stat circ-stat--fine" role="link" tabIndex={0} aria-label={`${statLabels[3]}: mở danh sách phí phạt`} onClick={() => openStat(statTargets.fines)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.fines); } }}>
           <span><Wallet size={18} /></span>
           <div>
             <small>Tổng phí đã thu</small>
             <strong>{loading ? '—' : formatMoney(stats?.totalFines)}</strong>
             <em>{stats ? formatDelta(stats.totalFinesDelta) : 'Đang tải...'}</em>
-            {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown">
-              <p>Phạt / bồi thường: {formatMoney(stats.penalties.paid)} · Còn nợ: {formatMoney(stats.penalties.pending)}</p>
-              <p>Dịch vụ: {formatMoney(stats.serviceFees.paid)} · Còn nợ: {formatMoney(stats.serviceFees.pending)}</p>
-            <p>Đã miễn: {formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</p></div>}
+            {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown" aria-label="Chi tiết phí">
+              <div className="circ-fee-breakdown__heading">Chi tiết thu phí</div>
+              <div className="circ-fee-breakdown__row"><span>Phạt / bồi thường</span><strong>{formatMoney(stats.penalties.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.penalties.pending)}</b></small></div>
+              <div className="circ-fee-breakdown__row"><span>Phí dịch vụ</span><strong>{formatMoney(stats.serviceFees.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.serviceFees.pending)}</b></small></div>
+              <div className="circ-fee-breakdown__waived"><span>Đã miễn</span><strong>{formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</strong></div>
+            </div>}
           </div>
         </article>
       </section>
@@ -507,6 +520,8 @@ function LoansView() {
   const [list, setList] = useState<LoanList | null>(null);
   const [pending, setPending] = useState<CirculationLoan[]>([]);
   const [pendingSearch, setPendingSearch] = useState('');
+  const [requestsPage, setRequestsPage] = useState(1);
+  const requestsPageSize = 10;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<CirculationLoan | null>(null);
@@ -725,6 +740,8 @@ function LoansView() {
     item.barcode,
     item.code,
   ].some((value) => value?.toLocaleLowerCase('vi').includes(pendingTerm)));
+  const visibleRequestRows = paginateItems(filteredRequests, requestsPage, requestsPageSize);
+  useEffect(() => { setRequestsPage(1); }, [loansView, pendingSearch]);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const dueVisibleLoans = dueLoans.filter((loan) => {
@@ -913,7 +930,7 @@ function LoansView() {
                 </tr>
               </thead>
               <tbody>
-                {filteredRequests.map((item) => (
+                {visibleRequestRows.map((item) => (
                   <tr key={item.id}>
                     <td>
                       <span className="circ-reader">
@@ -967,6 +984,7 @@ function LoansView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={requestsPage} pageSize={requestsPageSize} totalItems={filteredRequests.length} onPageChange={setRequestsPage} label="yêu cầu" />
           </div>
         )}
       </section>
@@ -1273,6 +1291,8 @@ function ReturnView() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
   const [activity, setActivity] = useState<CirculationActivity[]>([]);
+  const [activityPage, setActivityPage] = useState(1);
+  const activityPageSize = 10;
   const [selectedReader, setSelectedReader] = useState<ReservationOption | null>(null);
   const [readerSearch, setReaderSearch] = useState('');
   const [activeLoans, setActiveLoans] = useState<CirculationLoan[]>([]);
@@ -1420,7 +1440,7 @@ function ReturnView() {
             <table className="circ-table">
               <thead><tr><th>Thời gian</th><th>Loại</th><th>Mã vạch</th><th>Độc giả</th></tr></thead>
               <tbody>
-                {activity.map((item) => (
+                {paginateItems(activity, activityPage, activityPageSize).map((item) => (
                   <tr key={item.id}>
                     <td>{formatDateTime(item.at)}</td>
                     <td><span className={`circ-badge is-${item.kind.toLowerCase()}`}>{item.kind === 'Returned' ? 'Trả' : 'Mượn'}</span></td>
@@ -1430,6 +1450,7 @@ function ReturnView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={activityPage} pageSize={activityPageSize} totalItems={activity.length} onPageChange={setActivityPage} label="giao dịch" />
           </div>
         )}
       </section>
@@ -1903,6 +1924,9 @@ function OverdueView() {
   const [overdueDates, setOverdueDates] = useState<Date[]>([]);
   const [incidentDates, setIncidentDates] = useState<Date[]>([]);
   const [overdueView, setOverdueView] = useState<'overdue' | 'incidents'>('overdue');
+  const [overduePage, setOverduePage] = useState(1);
+  const [incidentsPage, setIncidentsPage] = useState(1);
+  const overduePageSize = 10;
 
   const inDateRange = (value: string | null | undefined, dates: Date[]) => {
     if (!dates.length) return true;
@@ -1924,6 +1948,8 @@ function OverdueView() {
   });
   const visibleIncidents = incidents.filter((item) =>
     (incidentStatus === 'All' || item.status === incidentStatus) && inDateRange(item.createdAt, incidentDates));
+  useEffect(() => { setOverduePage(1); }, [overdueStatus, overdueDates]);
+  useEffect(() => { setIncidentsPage(1); }, [incidentStatus, incidentDates]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2018,7 +2044,7 @@ function OverdueView() {
                 </tr>
               </thead>
               <tbody>
-                {visibleOverdue.map((loan) => (
+                {paginateItems(visibleOverdue, overduePage, overduePageSize).map((loan) => (
                   <tr key={loan.id}>
                     <td>{loan.readerName}</td>
                     <td>{loan.barcode} · {loan.bookTitle}</td>
@@ -2042,6 +2068,7 @@ function OverdueView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={overduePage} pageSize={overduePageSize} totalItems={visibleOverdue.length} onPageChange={setOverduePage} label="phiếu quá hạn" />
           </div>
         )}
       </section>
@@ -2061,10 +2088,10 @@ function OverdueView() {
           <p className="circ-error" role="alert">Không thể tải hồ sơ sự cố. Hãy bấm “Làm mới” để thử lại.</p>
         ) : !visibleIncidents.length ? <p className="circ-empty">Không có hồ sơ phù hợp bộ lọc.</p> : (
           <div className="circ-table-wrap"><table className="circ-table"><thead><tr><th>Ngày tạo</th><th>Độc giả</th><th>Sách / mã vạch</th><th>Loại sự cố</th><th>Trạng thái</th><th>Số tiền</th><th>Thao tác</th></tr></thead><tbody>
-          {visibleIncidents.map((item) => (
+          {paginateItems(visibleIncidents, incidentsPage, overduePageSize).map((item) => (
             <tr key={item.id}><td>{formatDate(item.createdAt)}</td><td>{item.readerName}</td><td>{item.bookTitle}<small>{item.barcode}</small></td><td>{STATUS_LABELS[item.kind] ?? item.kind}{item.severity !== 'Unknown' ? ` · ${STATUS_LABELS[item.severity] ?? item.severity}` : ''}</td><td><span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span></td><td>{item.totalAmount > 0 ? formatMoney(item.totalAmount) : 'Chưa xác định'}</td><td><Link className="circ-btn" to={`/librarian/circulation/incidents/${item.id}`}>Xem chi tiết</Link></td></tr>
           ))}
-          </tbody></table></div>
+          </tbody></table><TablePagination page={incidentsPage} pageSize={overduePageSize} totalItems={visibleIncidents.length} onPageChange={setIncidentsPage} label="hồ sơ" /></div>
         )}
       </section>
       )}
@@ -2240,6 +2267,8 @@ function FinesView() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
   const [items, setItems] = useState<CirculationFine[]>([]);
+  const [finePage, setFinePage] = useState(1);
+  const finePageSize = 10;
   const [status, setStatus] = useState('All');
   const [feeType, setFeeType] = useState('All');
   const [search, setSearch] = useState('');
@@ -2259,6 +2288,7 @@ function FinesView() {
     const timer = window.setTimeout(() => setSearch(searchInput), 400);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+  useEffect(() => { setFinePage(1); }, [search, feeType, status]);
 
   const load = useCallback(async (quiet = false, includePaidDuringCheckout = false) => {
     if (!quiet) setLoading(true);
@@ -2418,7 +2448,7 @@ function FinesView() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((fine) => (
+                {paginateItems(items, finePage, finePageSize).map((fine) => (
                   <tr key={fine.id}>
                     <td>{fine.code}</td>
                     <td>{fine.readerName}</td>
@@ -2445,6 +2475,7 @@ function FinesView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={finePage} pageSize={finePageSize} totalItems={items.length} onPageChange={setFinePage} label="khoản phí" />
           </div>
         )}
       </div>

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
+import { matchesSearchText } from '../../../lib/searchText';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import './AdminCollectionPage.css';
 
@@ -108,11 +109,11 @@ const AdminCollectionPage: React.FC = () => {
 
   const selectedCategory = categories.find((category) => category.id === categoryId) ?? null;
   const filteredCategories = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('vi');
+    const query = search.trim();
     if (!query) return categories;
     return categories.filter((category) =>
-      category.name.toLocaleLowerCase('vi').includes(query) ||
-      (category.description ?? '').toLocaleLowerCase('vi').includes(query));
+      matchesSearchText(category.name, query) ||
+      matchesSearchText(category.description, query));
   }, [categories, search]);
 
   const loadCategories = useCallback(async (signal?: AbortSignal) => {

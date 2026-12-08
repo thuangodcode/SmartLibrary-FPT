@@ -168,13 +168,13 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationReaderOptionDto>> SearchReaderOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = search.Trim().ToLower();
+        var query = AppDbContext.Unaccent(search.Trim().ToLower());
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.UserProfiles.AsNoTracking()
             .Where(x => !x.IsDeleted && x.Role.Name == "Reader"
-                && (x.FullName.ToLower().Contains(query)
-                    || (x.StudentId != null && x.StudentId.ToLower().Contains(query))
-                    || x.Email.ToLower().Contains(query)))
+                && (AppDbContext.Unaccent(x.FullName.ToLower()).Contains(query)
+                    || (x.StudentId != null && AppDbContext.Unaccent(x.StudentId.ToLower()).Contains(query))
+                    || AppDbContext.Unaccent(x.Email.ToLower()).Contains(query)))
             .OrderBy(x => x.FullName)
             .Take(Math.Clamp(limit, 1, 15))
             .Select(x => new CirculationReaderOptionDto(x.Id, x.FullName, x.StudentId, x.Email))
@@ -184,12 +184,12 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationBookOptionDto>> SearchBookOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = search.Trim().ToLower();
+        var query = AppDbContext.Unaccent(search.Trim().ToLower());
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.Books.AsNoTracking()
             .Where(x => !x.IsDeleted
-                && (x.Title.ToLower().Contains(query)
-                    || x.Code.ToLower().Contains(query)
+                && (AppDbContext.Unaccent(x.Title.ToLower()).Contains(query)
+                || x.Code.ToLower().Contains(query)
                     || (x.Isbn != null && x.Isbn.ToLower().Contains(query))))
             .OrderBy(x => x.Title)
             .Take(Math.Clamp(limit, 1, 15))
@@ -399,11 +399,11 @@ public class CirculationRepository : ICirculationRepository
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = search.Trim().ToLower();
+            var q = AppDbContext.Unaccent(search.Trim().ToLower());
             query = query.Where(x =>
-                x.Reader.FullName.ToLower().Contains(q) ||
+                AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
                 x.BorrowRecord.BookCopy.Barcode.ToLower().Contains(q) ||
-                x.BorrowRecord.BookCopy.Book.Title.ToLower().Contains(q));
+                AppDbContext.Unaccent(x.BorrowRecord.BookCopy.Book.Title.ToLower()).Contains(q));
         }
 
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<FineStatus>(status, true, out var parsed))
@@ -1098,13 +1098,13 @@ public class CirculationRepository : ICirculationRepository
     {
         if (string.IsNullOrWhiteSpace(search))
             return query;
-        var q = search.Trim().ToLower();
+        var q = AppDbContext.Unaccent(search.Trim().ToLower());
         return query.Where(x =>
-            x.Reader.FullName.ToLower().Contains(q) ||
-            x.Reader.Email.ToLower().Contains(q) ||
-            (x.Reader.StudentId != null && x.Reader.StudentId.ToLower().Contains(q)) ||
+            AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
+            AppDbContext.Unaccent(x.Reader.Email.ToLower()).Contains(q) ||
+            (x.Reader.StudentId != null && AppDbContext.Unaccent(x.Reader.StudentId.ToLower()).Contains(q)) ||
             x.BookCopy.Barcode.ToLower().Contains(q) ||
-            x.BookCopy.Book.Title.ToLower().Contains(q));
+            AppDbContext.Unaccent(x.BookCopy.Book.Title.ToLower()).Contains(q));
     }
 
     private static IQueryable<BorrowRecord> ApplyLoanStatus(IQueryable<BorrowRecord> query, string? status)

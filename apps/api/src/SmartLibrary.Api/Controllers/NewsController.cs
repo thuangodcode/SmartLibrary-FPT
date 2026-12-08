@@ -48,8 +48,8 @@ public class NewsController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var s = search.Trim().ToLower();
-            query = query.Where(x => x.Title.ToLower().Contains(s) || x.Summary.ToLower().Contains(s) || x.Content.ToLower().Contains(s));
+            var s = search.Trim();
+            query = query.Where(x => EF.Functions.ILike(x.Title, $"%{s}%") || EF.Functions.ILike(x.Summary, $"%{s}%") || EF.Functions.ILike(x.Content, $"%{s}%"));
         }
 
         if (!string.IsNullOrWhiteSpace(category) && category != "Tất cả")

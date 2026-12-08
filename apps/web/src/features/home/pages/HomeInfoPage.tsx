@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Search,
   Calendar,
@@ -16,6 +16,7 @@ import HomeFooter from '../components/HomeFooter';
 import HomeNavbar from '../components/HomeNavbar';
 import { MOCK_FAQS } from '../mock';
 import { API_BASE_URL } from '../../../config';
+import { matchesSearchText } from '../../../lib/searchText';
 import './HomePage.css';
 import './HomeInfoPage.css';
 import { FALLBACK_NEWS, type NewsArticleItem } from './newsData';
@@ -61,6 +62,33 @@ const pageCopy: Record<HomeInfoSection, { title: string; description: string }> 
 const HomeInfoPage: React.FC<{ section: HomeInfoSection }> = ({ section }) => {
   const { title, description } = pageCopy[section];
   const navigate = useNavigate();
+  const location = useLocation();
+  const [borrowLimitAnswer, setBorrowLimitAnswer] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (section !== 'policies') return;
+    let active = true;
+    void fetch(`${API_BASE_URL}/api/v1/circulation/public-borrow-limits`)
+      .then((response) => response.json())
+      .then((result) => {
+        if (!active || !result?.success || !result.data) return;
+        const shared = result.data.maxBooks;
+        const student = result.data.maxBooksStudent ?? shared;
+        const lecturer = result.data.maxBooksLecturer ?? shared;
+        if (student && lecturer && student === lecturer) {
+          setBorrowLimitAnswer(`Mỗi độc giả được mượn tối đa ${student} cuốn cùng lúc. Giới hạn tính trên các sách đang mượn.`);
+          return;
+        }
+        const limits = [
+          student ? `sinh viên tối đa ${student} cuốn` : null,
+          lecturer ? `cán bộ, giảng viên tối đa ${lecturer} cuốn` : null,
+        ].filter(Boolean);
+        if (!limits.length) return;
+        setBorrowLimitAnswer(`Mỗi độc giả được mượn cùng lúc: ${limits.join('; ')}. Giới hạn tính trên các sách đang mượn.`);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [section]);
 
   // News states
   const [articles, setArticles] = useState<NewsArticleItem[]>(FALLBACK_NEWS);
@@ -141,12 +169,12 @@ const HomeInfoPage: React.FC<{ section: HomeInfoSection }> = ({ section }) => {
   const filteredArticles = useMemo(() => {
     return articles.filter((item) => {
       const matchCat = selectedCategory === 'Tất cả' || item.category.toLowerCase() === selectedCategory.toLowerCase();
-      const query = searchQuery.trim().toLowerCase();
+      const query = searchQuery.trim();
       const matchSearch =
         !query ||
-        item.title.toLowerCase().includes(query) ||
-        item.summary.toLowerCase().includes(query) ||
-        item.authorName.toLowerCase().includes(query);
+        matchesSearchText(item.title, query) ||
+        matchesSearchText(item.summary, query) ||
+        matchesSearchText(item.authorName, query);
       return matchCat && matchSearch;
     });
   }, [articles, selectedCategory, searchQuery]);
@@ -446,7 +474,7 @@ const HomeInfoPage: React.FC<{ section: HomeInfoSection }> = ({ section }) => {
               <article className="annual-info-policy-item" key={item.id}>
                 <span>0{index + 1} · {item.category}</span>
                 <h2>{item.question}</h2>
-                <p>{item.answer}</p>
+                <p>{item.id === 'f1' && borrowLimitAnswer ? borrowLimitAnswer : item.answer}</p>
               </article>
             ))}
           </section>

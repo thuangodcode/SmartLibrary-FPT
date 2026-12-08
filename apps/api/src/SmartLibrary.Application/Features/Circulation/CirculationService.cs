@@ -34,6 +34,9 @@ public class CirculationService
         return stats;
     }
 
+    public Task<CirculationSettings> GetPublicBorrowLimitsAsync(CancellationToken ct = default)
+        => _repository.GetSettingsAsync(ct);
+
     public async Task<int> GetBorrowableCopyCountAsync(Guid bookId, CancellationToken ct = default)
     {
         var available = await _repository.CountAvailableCopiesAsync(bookId, ct);

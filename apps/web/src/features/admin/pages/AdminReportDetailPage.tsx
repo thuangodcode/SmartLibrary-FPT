@@ -22,6 +22,7 @@ import { Link, useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
+import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
 import './AdminReportDetailPage.css';
 import './AdminReportsExperience.css';
 
@@ -80,6 +81,8 @@ const AdminReportDetailPage: React.FC = () => {
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [rowsPage, setRowsPage] = useState(1);
+  const rowsPageSize = 20;
 
   // Edit Report Modal
   const [editReportModal, setEditReportModal] = useState(false);
@@ -370,7 +373,7 @@ const AdminReportDetailPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {report.rows.map((row, index) => (
+                      {paginateItems(report.rows, rowsPage, rowsPageSize).map((row, index) => (
                         <tr key={`${row.date}-${row.category}-${index}`}>
                           <td>{fmtDate(row.date)}</td>
                           <td><strong>{row.category}</strong></td>
@@ -389,6 +392,7 @@ const AdminReportDetailPage: React.FC = () => {
                       </tr>
                     </tfoot>
                   </table>
+                  <TablePagination page={rowsPage} pageSize={rowsPageSize} totalItems={report.rows.length} onPageChange={setRowsPage} label="dòng" />
                 </div>
               ) : (
                 <div className="report-detail-empty">

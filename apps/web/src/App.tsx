@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import PageLoading from './components/ui/PageLoading';
 import { RoleGuard } from './features/auth/components/RoleGuard';
 import { useAuthStore } from './features/auth/store/useAuthStore';
@@ -69,6 +69,16 @@ function LibrarianBooksEntry() {
     : <LibrarianCategoriesPage />;
 }
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [pathname]);
+
+  return null;
+}
+
 function App() {
   const hydrate = useAuthStore((s) => s.hydrate);
   const role = useAuthStore((s) => s.user?.role);
@@ -105,6 +115,7 @@ function App() {
 
   return (
     <>
+    <ScrollToTop />
     <Suspense fallback={<PageLoading />}>
     <PinnedNewsPoster />
     <Routes>

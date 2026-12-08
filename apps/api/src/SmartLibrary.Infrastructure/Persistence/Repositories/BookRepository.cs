@@ -24,6 +24,7 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
         if (!string.IsNullOrWhiteSpace(search))
         {
             var snapshots = await _catalog.GetAsync(ct);
+            var searchTerm = VietnameseText.Fold(search);
             if (categoryId.HasValue)
                 snapshots = snapshots.Where(book => book.CategoryIds.Contains(categoryId.Value)).ToList();
 
@@ -31,7 +32,7 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
                 .Select(book => (
                     Book: book,
                     Score: BookKeywordRanker.Score(
-                        search,
+                        searchTerm,
                         book.Title,
                         book.Description,
                         book.Code,
@@ -120,6 +121,25 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
         if (items.Count > 0)
         {
             var pageIds = items.Select(book => book.Id).ToList();
+            // Catalog availability must use the same physical-copy rules as the
+            // detail availability endpoint. The book counter can lag behind
+            // copy/loan changes, so derive it from current copy and loan rows.
+            var availability = await _context.BookCopies.AsNoTracking()
+                .Where(copy => pageIds.Contains(copy.BookId)
+                    && !copy.IsDeleted
+                    && copy.IsAvailable
+                    && copy.Condition != BookCondition.Damaged
+                    && copy.Condition != BookCondition.Lost
+                    && copy.Location != null
+                    && !_context.BorrowRecords.Any(loan =>
+                        loan.BookCopyId == copy.Id
+                        && (loan.Status == BorrowStatus.Approved
+                            || loan.Status == BorrowStatus.Borrowed
+                            || loan.Status == BorrowStatus.Overdue)))
+                .GroupBy(copy => copy.BookId)
+                .Select(group => new { BookId = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.BookId, item => item.Count, ct);
+            foreach (var book in items) book.AvailableCopies = availability.GetValueOrDefault(book.Id);
             var reviewCounts = await _context.Reviews.IgnoreQueryFilters().AsNoTracking()
                 .Where(review => !review.IsDeleted && pageIds.Contains(review.BookId))
                 .GroupBy(review => review.BookId)

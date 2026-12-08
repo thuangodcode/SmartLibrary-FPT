@@ -15,6 +15,7 @@ import {
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { parseApiResponse } from '../../../lib/api';
+import { normalizeSearchText } from '../../../lib/searchText';
 import './LibrarianCategoriesPage.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5278';
@@ -27,6 +28,23 @@ export interface CategoryItem {
   imageUrl?: string | null;
   bookCount: number;
   createdAt?: string;
+}
+
+interface BookSearchResult {
+  id: string;
+  title: string;
+  code: string;
+  coverImageUrl?: string | null;
+  totalCopies: number;
+  onShelfCopies: number;
+  inWarehouseCopies: number;
+  unavailableCopies: number;
+}
+
+interface ApiEnvelope<T> {
+  success?: boolean;
+  data?: T;
+  error?: string;
 }
 
 // Fallback background image patterns for categories without custom image
@@ -49,6 +67,10 @@ const LibrarianCategoriesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [bookSearchTerm, setBookSearchTerm] = useState('');
+  const [bookSearchResults, setBookSearchResults] = useState<BookSearchResult[]>([]);
+  const [bookSearchLoading, setBookSearchLoading] = useState(false);
+  const [bookSearchError, setBookSearchError] = useState<string | null>(null);
   const [deletedItems, setDeletedItems] = useState<{ books: Array<{ id: string; title: string; code: string; totalCopies: number }>; categories: Array<{ id: string; name: string }> }>({ books: [], categories: [] });
   const [showDeletedItems, setShowDeletedItems] = useState(false);
   const [loadingDeletedItems, setLoadingDeletedItems] = useState(false);
@@ -145,11 +167,11 @@ const LibrarianCategoriesPage: React.FC = () => {
   // Filtered categories
   const filteredCategories = useMemo(() => {
     if (!searchTerm.trim()) return categories;
-    const lower = searchTerm.toLowerCase().trim();
+    const lower = normalizeSearchText(searchTerm);
     return categories.filter(
       (c) =>
-        c.name.toLowerCase().includes(lower) ||
-        (c.description && c.description.toLowerCase().includes(lower))
+        normalizeSearchText(c.name).includes(lower) ||
+        (c.description && normalizeSearchText(c.description).includes(lower))
     );
   }, [categories, searchTerm]);
 
@@ -157,6 +179,37 @@ const LibrarianCategoriesPage: React.FC = () => {
   const totalBooks = useMemo(() => {
     return categories.reduce((sum, c) => sum + (c.bookCount || 0), 0);
   }, [categories]);
+
+  useEffect(() => {
+    const term = bookSearchTerm.trim();
+    if (!term) {
+      setBookSearchResults([]);
+      setBookSearchError(null);
+      setBookSearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setBookSearchLoading(true);
+      setBookSearchError(null);
+      try {
+        const headers: Record<string, string> = {};
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        const params = new URLSearchParams({ search: term, limit: '30' });
+        const response = await fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers, signal: controller.signal });
+        const result = await parseApiResponse<ApiEnvelope<BookSearchResult[]>>(response);
+        if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể tìm đầu sách.');
+        setBookSearchResults(result.data ?? []);
+      } catch (caught) {
+        if (controller.signal.aborted) return;
+        setBookSearchError(caught instanceof Error ? caught.message : 'Không thể tìm đầu sách.');
+        setBookSearchResults([]);
+      } finally {
+        if (!controller.signal.aborted) setBookSearchLoading(false);
+      }
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [accessToken, bookSearchTerm]);
 
   return (
     <div className="lib-cat-container">
@@ -214,6 +267,31 @@ const LibrarianCategoriesPage: React.FC = () => {
             <strong className="lib-cat-metric-value">{totalBooks}</strong>
           </div>
         </div>
+      </section>
+
+      <section className="lib-cat-pnc-panel lib-cat-book-search-panel" aria-label="Tìm kiếm đầu sách">
+        <div className="lib-cat-pnc-header">
+          <div className="lib-cat-pnc-title-group">
+            <div className="lib-cat-pnc-pill">TRA CỨU KHO</div>
+            <h2 className="lib-cat-pnc-title">Tìm đầu sách và vị trí bản sao</h2>
+            <span className="lib-cat-pnc-count">Gõ tên sách hoặc mã sách để xem ảnh và số lượng</span>
+          </div>
+          <div className="lib-cat-pnc-controls">
+            <label className="lib-cat-pnc-search lib-cat-book-search-input">
+              <Search size={16} />
+              <input type="search" placeholder="Nhập tên hoặc mã sách..." value={bookSearchTerm} onChange={(event) => setBookSearchTerm(event.target.value)} aria-label="Tìm đầu sách" />
+              {bookSearchTerm && <button type="button" className="lib-cat-pnc-clear" onClick={() => setBookSearchTerm('')} aria-label="Xóa nội dung tìm kiếm">×</button>}
+            </label>
+          </div>
+        </div>
+        {bookSearchTerm.trim() && (bookSearchLoading ? <div className="lib-cat-book-search-state">Đang tìm sách...</div>
+          : bookSearchError ? <div className="lib-cat-book-search-state is-error" role="alert">{bookSearchError}</div>
+          : bookSearchResults.length ? <div className="lib-cat-book-search-results">
+            {bookSearchResults.map((book) => <button type="button" className="lib-cat-book-result" key={book.id} onClick={() => navigate(`/librarian/books/${book.id}`)}>
+              {book.coverImageUrl ? <img src={book.coverImageUrl} alt={`Bìa sách ${book.title}`} loading="lazy" /> : <span className="lib-cat-book-result-placeholder"><BookOpen size={24} /></span>}
+              <span className="lib-cat-book-result-info"><strong>{book.title}</strong><small>Mã sách: {book.code}</small><span className="lib-cat-book-result-counts"><span>Tổng: {book.totalCopies}</span><span>Trên kệ: {book.onShelfCopies}</span><span>Trong kho: {book.inWarehouseCopies}</span>{book.unavailableCopies > 0 && <span>Không sẵn sàng: {book.unavailableCopies}</span>}</span></span>
+            </button>)}
+          </div> : <div className="lib-cat-book-search-state">Không tìm thấy đầu sách phù hợp.</div>)}
       </section>
 
       {/* Main Categories Panel - Model Inspired by Nhà Sách Phương Nam */}

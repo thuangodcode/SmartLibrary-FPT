@@ -16,6 +16,7 @@ import {
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { parseApiResponse } from '../../../lib/api';
+import { matchesSearchText } from '../../../lib/searchText';
 import { API_BASE_URL } from '../../../config';
 import './LibrarianNewsPage.css';
 
@@ -107,8 +108,8 @@ const LibrarianNewsPage: React.FC = () => {
     return articles.filter((a) => {
       const matchSearch =
         !searchTerm.trim() ||
-        a.title.toLowerCase().includes(searchTerm.toLowerCase().trim()) ||
-        a.summary.toLowerCase().includes(searchTerm.toLowerCase().trim());
+        matchesSearchText(a.title, searchTerm) ||
+        matchesSearchText(a.summary, searchTerm);
       const matchCat =
         selectedCategory === 'Tất cả' || a.category.toLowerCase() === selectedCategory.toLowerCase();
       return matchSearch && matchCat;

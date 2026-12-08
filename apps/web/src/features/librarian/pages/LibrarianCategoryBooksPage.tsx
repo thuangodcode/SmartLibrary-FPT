@@ -20,6 +20,7 @@ import {
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { parseApiResponse } from '../../../lib/api';
+import { matchesSearchText } from '../../../lib/searchText';
 import type { CategoryItem } from './LibrarianCategoriesPage';
 import './LibrarianCategoryBooksPage.css';
 
@@ -180,7 +181,8 @@ const LibrarianCategoryBooksPage: React.FC = () => {
   const editFileInputRef = useRef<HTMLInputElement>(null);
 
   const filteredExistingBooks = existingBooks.filter(book =>
-    !existingBookCategoryFilter || book.categoryNames?.includes(existingBookCategories.find(item => item.id === existingBookCategoryFilter)?.name ?? '')
+    (!existingBookCategoryFilter || book.categoryNames?.includes(existingBookCategories.find(item => item.id === existingBookCategoryFilter)?.name ?? '')) &&
+    [book.title, book.code, book.isbn].some(value => matchesSearchText(value, existingBookSearch))
   );
 
   useEffect(() => {

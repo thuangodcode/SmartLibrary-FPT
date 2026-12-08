@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Globe2, MapPin, MessageSquareText, Star, UserRound, X } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
@@ -54,6 +54,7 @@ const pickupLocalHour = (pickupAt: string) => Number(new Intl.DateTimeFormat('en
 const BookDetailPage = () => {
   const { bookId = '' } = useParams<{ bookId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -421,7 +422,7 @@ const BookDetailPage = () => {
             ) : user ? (
               <p className="book-detail-role-note">Tính năng mượn sách dành cho tài khoản độc giả.</p>
             ) : (
-              <button type="button" className="book-detail-borrow" onClick={() => navigate('/login')}>Đăng nhập để mượn sách</button>
+              <button type="button" className="book-detail-borrow" onClick={() => navigate(`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`)}>Đăng nhập để mượn sách</button>
             )}
 
             <dl className="book-detail-facts">
@@ -507,7 +508,7 @@ const BookDetailPage = () => {
           )}
 
           {!isReader && !user && (
-            <p className="book-review-signin"><Link to="/login">Đăng nhập với vai trò độc giả</Link> để đánh giá và bình luận.</p>
+            <p className="book-review-signin"><Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`}>Đăng nhập với vai trò độc giả</Link> để đánh giá và bình luận.</p>
           )}
           {!isReader && user && <p className="book-review-signin">Đánh giá và bình luận dành cho tài khoản độc giả.</p>}
 

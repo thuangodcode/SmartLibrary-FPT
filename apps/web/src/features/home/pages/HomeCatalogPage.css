@@ -122,7 +122,7 @@ html.dark .annual-catalog-page .book-card__borrow-count { color: #9bd2aa; }
 
 @media (max-width: 1120px) {
   .annual-home > main.catalog-main { width: min(calc(100% - 48px), 980px); }
-  .catalog-layout { grid-template-columns: 190px minmax(0, 1fr); gap: 24px; }
+  .catalog-layout { grid-template-columns: 170px minmax(0, 1fr); gap: 20px; }
   .catalog-book-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
@@ -145,6 +145,13 @@ html.dark .annual-catalog-page .book-card__borrow-count { color: #9bd2aa; }
   .catalog-results-heading { grid-template-columns: 1fr; align-items: start; gap: 14px; }
   .catalog-results-heading h2 { font-size: clamp(38px, 10vw, 54px); }
   .catalog-book-grid { grid-template-columns: 1fr 1fr; gap: 12px; }
+}
+
+@media (min-width: 761px) and (max-width: 900px) {
+  .annual-home > main.catalog-main { width: calc(100% - 40px); }
+  .catalog-layout { grid-template-columns: 145px minmax(0, 1fr); gap: 16px; }
+  .catalog-book-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .catalog-category-list button { gap: 6px; padding-inline: 7px; }
 }
 
 @media (max-width: 520px) {

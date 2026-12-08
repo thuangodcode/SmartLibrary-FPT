@@ -31,11 +31,11 @@ public class PolicyRuleRepository : IPolicyRuleRepository
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = search.Trim().ToLower();
+            var q = AppDbContext.Unaccent(search.Trim().ToLower());
             query = query.Where(p =>
-                p.Code.ToLower().Contains(q) ||
-                p.Name.ToLower().Contains(q) ||
-                (p.Description != null && p.Description.ToLower().Contains(q)));
+                AppDbContext.Unaccent(p.Code.ToLower()).Contains(q) ||
+                AppDbContext.Unaccent(p.Name.ToLower()).Contains(q) ||
+                (p.Description != null && AppDbContext.Unaccent(p.Description.ToLower()).Contains(q)));
         }
 
         if (type.HasValue)

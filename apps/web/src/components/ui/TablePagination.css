@@ -1,0 +1,5 @@
+.table-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; color:#778295; font-size:12px; }
+.table-pagination > div { display:flex; align-items:center; gap:10px; }
+.table-pagination button { display:grid; place-items:center; width:32px; height:32px; border:1px solid #e2e8f0; border-radius:8px; background:#fff; color:#475569; cursor:pointer; }
+.table-pagination button:disabled { opacity:.42; cursor:not-allowed; }
+@media(max-width:540px) { .table-pagination { align-items:flex-start; flex-direction:column; } }

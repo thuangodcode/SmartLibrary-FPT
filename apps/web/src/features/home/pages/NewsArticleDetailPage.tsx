@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CalendarDays, Check, Clock3, Eye, EyeOff, MessageCircle, Pin, Send, Share2, Trash2, UserRound } from 'lucide-react';
 import HomeFooter from '../components/HomeFooter';
 import HomeNavbar from '../components/HomeNavbar';
@@ -39,6 +39,7 @@ const readTime = (article: NewsArticleItem) => {
 const NewsArticleDetailPage: React.FC<{ librarianMode?: boolean }> = ({ librarianMode = false }) => {
   const { articleId = '' } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { showToast } = useToast();
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -337,7 +338,7 @@ const NewsArticleDetailPage: React.FC<{ librarianMode?: boolean }> = ({ libraria
                   <textarea id="news-comment-draft" maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={canModerate ? 'Nhập thông tin hoặc phản hồi từ thư viện...' : 'Hãy giữ trao đổi lịch sự và liên quan đến bài viết...'} />
                   <div className="news-comment-form-footer"><span>{draft.length}/2000</span><button type="submit" className="news-comment-primary" disabled={!draft.trim() || submitting}><Send size={16} /> Đăng bình luận</button></div>
                 </form>
-              ) : <div className="news-comment-signin"><span>Đăng nhập để tham gia trao đổi về bài viết.</span><Link to="/login">Đăng nhập</Link></div>}
+              ) : <div className="news-comment-signin"><span>Đăng nhập để tham gia trao đổi về bài viết.</span><Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`}>Đăng nhập</Link></div>}
 
               {commentsError && <div className="news-comments-error" role="alert">{commentsError}<button type="button" onClick={() => void loadComments()}>Thử lại</button></div>}
               {loadingComments ? <div className="news-comments-state">Đang tải bình luận...</div>

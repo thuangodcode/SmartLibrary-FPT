@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Sparkles, Sun, Moon, Bell, Menu, X, ChevronDown, BookOpen, LogOut, User as UserIcon, Settings } from 'lucide-react';
 import { useAuthStore } from '../../features/auth/store/useAuthStore';
 import { useToast } from '../ui/useToast';
@@ -21,6 +21,7 @@ export const Header: React.FC = () => {
   const { user, isAuthenticated, logout } = useAuthStore();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -268,7 +269,7 @@ export const Header: React.FC = () => {
               </button>
             ) : (
               <>
-                <Link to="/login" className="w-1/2 py-2 text-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
+                <Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} className="w-1/2 py-2 text-center rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold">
                   Đăng Nhập
                 </Link>
                 <Link to="/register" className="w-1/2 py-2 text-center rounded-xl bg-ai-gradient text-white text-xs font-semibold">

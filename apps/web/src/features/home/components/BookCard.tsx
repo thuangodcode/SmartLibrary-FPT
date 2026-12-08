@@ -12,6 +12,7 @@ interface BookCardProps {
 }
 
 export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
+  const openBook = () => onSelect?.(book);
   const displayTitle = book.title.length > 44 ? `${book.title.slice(0, 43).trimEnd()}…` : book.title;
   const statusBadges = {
     available: {
@@ -59,7 +60,7 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
       </button>
 
       {/* Book Info */}
-      <div className="book-card__body">
+      <div className="book-card__body" onClick={openBook}>
         <div className="book-card__copy">
           <div className="book-card__meta">
             <span className="book-card__category">{book.category}</span>
@@ -96,7 +97,7 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
           </span>
 
           <button
-            onClick={() => onSelect?.(book)}
+            onClick={(event) => { event.stopPropagation(); openBook(); }}
             type="button"
             className="book-card__action"
             aria-label={`Xem chi tiết ${book.title}`}

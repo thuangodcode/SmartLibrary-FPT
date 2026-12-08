@@ -785,7 +785,7 @@ html.dark .support-main .support-supplement-form { background: #1b2920; }
 .support-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 30px; margin-bottom: 22px; }
 .support-tabs button { justify-content: center; min-height: 56px; padding-inline: 18px; border: 1px solid #d9e2da; border-radius: 12px 12px 0 0; background: #fff; color: #46534a; font-size: 15px; font-weight: 750; }
 .support-tabs button.is-active { border: 2px solid #2e6847; border-bottom: 4px solid #2e6847; background: #f4faf5; color: #214e32; }
-.support-complaint-layout { grid-template-columns: minmax(0, 1.08fr) minmax(390px, .92fr); gap: 26px; }
+.support-complaint-layout { grid-template-columns: minmax(0, 1.08fr) minmax(min(390px, 100%), .92fr); gap: 26px; }
 .support-complaint-list,
 .support-complaint-form { min-width: 0; border-radius: 20px; box-shadow: 0 12px 30px rgb(25 46 32 / 8%); }
 .support-complaint-list { gap: 16px; border: 1px solid #cfded1; border-top: 4px solid #2e6847; background: #f7fbf7; padding: 22px; }

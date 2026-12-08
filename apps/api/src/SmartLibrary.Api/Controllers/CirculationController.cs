@@ -37,6 +37,19 @@ public class CirculationController : ControllerBase
     public async Task<IActionResult> Stats(CancellationToken ct)
         => Ok(ApiResponse<CirculationStatsDto>.Ok(await _circulation.GetStatsAsync(ct)));
 
+    [HttpGet("public-borrow-limits")]
+    [AllowAnonymous]
+    public async Task<IActionResult> PublicBorrowLimits(CancellationToken ct)
+    {
+        var settings = await _circulation.GetPublicBorrowLimitsAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            maxBooks = settings.MaxBooks,
+            maxBooksStudent = settings.MaxBooksStudent ?? settings.MaxBooks,
+            maxBooksLecturer = settings.MaxBooksLecturer ?? settings.MaxBooks
+        }));
+    }
+
     [HttpGet("loans")]
     public async Task<IActionResult> Loans(
         [FromQuery] string? search,

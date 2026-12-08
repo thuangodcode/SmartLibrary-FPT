@@ -124,10 +124,11 @@ public class BookCopiesController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim().ToLower();
+            var term = AppDbContext.Unaccent(search.Trim().ToLower());
             query = query.Where(copy =>
                 copy.Barcode.ToLower().Contains(term) ||
-                copy.Book.Title.ToLower().Contains(term) ||
+                EF.Functions.ILike(copy.Book.Title, $"%{term}%") ||
+                AppDbContext.Unaccent(copy.Book.Title.ToLower()).Contains(term) ||
                 (copy.Book.Isbn != null && copy.Book.Isbn.ToLower().Contains(term)) ||
                 (copy.Location != null && copy.Location.ToLower().Contains(term)));
         }
@@ -276,8 +277,8 @@ public class BookCopiesController : ControllerBase
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim().ToLower();
-            query = query.Where(book => book.Title.ToLower().Contains(term) || book.Code.ToLower().Contains(term));
+            var term = search.Trim();
+            query = query.Where(book => EF.Functions.ILike(book.Title, $"%{term}%") || EF.Functions.ILike(book.Code, $"%{term}%"));
         }
         var boundedLimit = limit.HasValue ? Math.Clamp(limit.GetValueOrDefault(), 1, 100) : (int?)null;
         var booksQuery = query
@@ -363,8 +364,8 @@ public class BookCopiesController : ControllerBase
             });
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = search.Trim().ToLower();
-            query = query.Where(book => book.Title.ToLower().Contains(term) || book.Code.ToLower().Contains(term));
+            var term = search.Trim();
+            query = query.Where(book => EF.Functions.ILike(book.Title, $"%{term}%") || EF.Functions.ILike(book.Code, $"%{term}%"));
         }
         var rows = await query.Where(book => book.InWarehouseCopies > 0)
             .OrderBy(book => book.Title).ToListAsync(ct);

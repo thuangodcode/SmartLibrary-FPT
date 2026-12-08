@@ -5,6 +5,7 @@
 
 -- Enable pgvector extension for semantic search
 CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS unaccent;
 
 -- ── ENUM TYPES ──────────────────────────────────────────────
 

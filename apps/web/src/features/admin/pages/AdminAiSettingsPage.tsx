@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Bot, LoaderCircle, RefreshCw, RotateCcw } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
+import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
 import { useToast } from '../../../components/ui/useToast';
 import AiConfirmDialog from '../../ai/components/AiConfirmDialog';
 import { findProvider } from '../../ai/aiProviders';
@@ -41,6 +42,8 @@ const AdminAiSettingsPage = () => {
   const [pendingAccount, setPendingAccount] = useState<LibrarianAiAccount | null>(null);
   const [busyFlag, setBusyFlag] = useState<AiServiceFlag | null>(null);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
+  const [accountPage, setAccountPage] = useState(1);
+  const accountPageSize = 10;
   const statusRef = useRef<AiSettingsStatus | null>(null);
 
   const activeServiceCount = status
@@ -284,7 +287,7 @@ const AdminAiSettingsPage = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {(status?.librarianAccounts ?? []).map((account) => (
+                    {paginateItems(status?.librarianAccounts ?? [], accountPage, accountPageSize).map((account) => (
                       <tr key={account.userId}>
                         <td>
                           <strong>{account.fullName || account.email}</strong>
@@ -326,6 +329,7 @@ const AdminAiSettingsPage = () => {
                     ))}
                   </tbody>
                 </table>
+                <TablePagination page={accountPage} pageSize={accountPageSize} totalItems={status?.librarianAccounts?.length ?? 0} onPageChange={setAccountPage} label="tài khoản" />
               </div>
             )}
           </section>

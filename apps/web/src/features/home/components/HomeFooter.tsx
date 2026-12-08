@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import './HomeFooter.css';
 
 const HomeFooter = () => {
+  const location = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const userRole = useAuthStore((state) => state.user?.role);
 
@@ -39,7 +40,7 @@ const HomeFooter = () => {
             </>
           ) : (
             <>
-              <Link to="/login">Đăng nhập</Link>
+              <Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`}>Đăng nhập</Link>
               <Link to="/register">Đăng ký</Link>
             </>
           )}

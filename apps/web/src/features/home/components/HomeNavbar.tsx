@@ -573,7 +573,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
             >
               {darkTheme ? <Moon size={18} /> : <Sun size={18} />}
             </button>
-            <Link to="/login" onClick={closeMenu}>{t('header.login')}</Link>
+            <Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} onClick={closeMenu}>{t('header.login')}</Link>
             <Link to="/register" className="annual-action" onClick={closeMenu}>{t('header.register')}</Link>
           </div>
         )}

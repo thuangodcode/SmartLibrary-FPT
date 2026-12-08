@@ -11,6 +11,9 @@ namespace SmartLibrary.Infrastructure.Persistence;
 /// </summary>
 public class AppDbContext : DbContext
 {
+    [DbFunction("unaccent", IsBuiltIn = true)]
+    public static string Unaccent(string value) => throw new NotSupportedException();
+
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
     public DbSet<Book> Books => Set<Book>();
@@ -58,6 +61,9 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(Unaccent))!)
+            .HasName("unaccent")
+            .IsBuiltIn();
 
         // Apply all configurations from this assembly
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);

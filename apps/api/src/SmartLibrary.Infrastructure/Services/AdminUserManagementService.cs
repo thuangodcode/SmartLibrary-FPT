@@ -85,13 +85,13 @@ public sealed class AdminUserManagementService : IAdminUserManagementService
 
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var term = query.Trim().ToLowerInvariant();
+            var term = AppDbContext.Unaccent(query.Trim().ToLowerInvariant());
             users = users.Where(user =>
-                user.FullName.ToLower().Contains(term) ||
-                user.Email.ToLower().Contains(term) ||
-                (user.StudentId != null && user.StudentId.ToLower().Contains(term)) ||
-                (user.TeacherId != null && user.TeacherId.ToLower().Contains(term)) ||
-                (user.EmployeeId != null && user.EmployeeId.ToLower().Contains(term)) ||
+                AppDbContext.Unaccent(user.FullName.ToLower()).Contains(term) ||
+                AppDbContext.Unaccent(user.Email.ToLower()).Contains(term) ||
+                (user.StudentId != null && AppDbContext.Unaccent(user.StudentId.ToLower()).Contains(term)) ||
+                (user.TeacherId != null && AppDbContext.Unaccent(user.TeacherId.ToLower()).Contains(term)) ||
+                (user.EmployeeId != null && AppDbContext.Unaccent(user.EmployeeId.ToLower()).Contains(term)) ||
                 (user.Phone != null && user.Phone.Contains(term)));
         }
 
