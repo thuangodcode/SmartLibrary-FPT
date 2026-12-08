@@ -395,13 +395,13 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
           <p>{current.description}</p>
         </div>
       </header>
-      <section className={`circ-stats${tab === 'fines' ? ' circ-stats--fines' : ''}`} aria-label="Chỉ số mượn trả">
+      <section className="circ-stats" aria-label="Chỉ số mượn trả">
         <article className="circ-stat circ-stat--borrow" role="link" tabIndex={0} aria-label={`${statLabels[0]}: mở danh sách mượn sách`} onClick={() => openStat(statTargets.loans)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.loans); } }}>
           <span><BookOpen size={18} /></span>
           <div>
             <small>Đang mượn</small>
             <strong>{loading ? '—' : <>{stats?.borrowed ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? <>{formatDelta(stats.borrowedDelta)} <span>cuốn sách</span></> : 'Đang tải...'}</em>
+            <em>{stats ? formatDelta(stats.borrowedDelta) : 'Đang tải...'}</em>
           </div>
         </article>
         <article className="circ-stat circ-stat--return" role="link" tabIndex={0} aria-label={`${statLabels[1]}: mở trang trả sách`} onClick={() => openStat(statTargets.return)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.return); } }}>
@@ -409,7 +409,7 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
           <div>
             <small>Đã trả</small>
             <strong>{loading ? '—' : <>{stats?.returned ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? <>{formatDelta(stats.returnedDelta)} <span>cuốn sách</span></> : 'Đang tải...'}</em>
+            <em>{stats ? formatDelta(stats.returnedDelta) : 'Đang tải...'}</em>
           </div>
         </article>
         <article className="circ-stat circ-stat--overdue" role="link" tabIndex={0} aria-label={`${statLabels[2]}: mở danh sách quá hạn`} onClick={() => openStat(statTargets.overdue)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.overdue); } }}>
@@ -417,7 +417,7 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
           <div>
             <small>Quá hạn</small>
             <strong>{loading ? '—' : <>{stats?.overdue ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? (stats.overdueDelta === 0 ? 'Không đổi so với tuần trước' : <>{formatDelta(stats.overdueDelta)} <span>cuốn sách</span></>) : 'Đang tải...'}</em>
+            <em>{stats ? (stats.overdueDelta === 0 ? 'Không đổi so với tuần trước' : formatDelta(stats.overdueDelta)) : 'Đang tải...'}</em>
           </div>
         </article>
         <article className="circ-stat circ-stat--fine" role="link" tabIndex={0} aria-label={`${statLabels[3]}: mở danh sách phí phạt`} onClick={() => openStat(statTargets.fines)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.fines); } }}>
@@ -426,13 +426,13 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
             <small>Tổng phí đã thu</small>
             <strong>{loading ? '—' : formatMoney(stats?.totalFines)}</strong>
             <em>{stats ? formatDelta(stats.totalFinesDelta) : 'Đang tải...'}</em>
-            {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown" aria-label="Chi tiết phí">
-              <div className="circ-fee-breakdown__heading">Chi tiết thu phí</div>
-              <div className="circ-fee-breakdown__row"><span>Phạt / bồi thường</span><strong>{formatMoney(stats.penalties.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.penalties.pending)}</b></small></div>
-              <div className="circ-fee-breakdown__row"><span>Phí dịch vụ</span><strong>{formatMoney(stats.serviceFees.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.serviceFees.pending)}</b></small></div>
-              <div className="circ-fee-breakdown__waived"><span>Đã miễn</span><strong>{formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</strong></div>
-            </div>}
           </div>
+          {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown" aria-label="Chi tiết phí">
+            <div className="circ-fee-breakdown__heading">Chi tiết thu phí</div>
+            <div className="circ-fee-breakdown__row"><span>Phạt / bồi thường</span><strong>{formatMoney(stats.penalties.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.penalties.pending)}</b></small></div>
+            <div className="circ-fee-breakdown__row"><span>Phí dịch vụ</span><strong>{formatMoney(stats.serviceFees.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.serviceFees.pending)}</b></small></div>
+            <div className="circ-fee-breakdown__waived"><span>Đã miễn</span><strong>{formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</strong></div>
+          </div>}
         </article>
       </section>
     </>

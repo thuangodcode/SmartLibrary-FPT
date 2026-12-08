@@ -1,5 +1,7 @@
 .circ-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 18px;
   color: #1f2937;
 }
@@ -47,12 +49,14 @@
 .circ-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
   gap: 14px;
 }
 
 .circ-stat {
   display: flex;
   gap: 12px;
+  min-width: 0;
   min-height: 108px;
   padding: 16px;
   border: 1px solid #edf0f5;
@@ -61,11 +65,8 @@
   box-shadow: 0 8px 20px rgb(15 23 42 / 4%);
 }
 
-.circ-stats--fines .circ-stat[role="link"] { cursor: pointer; transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease; }
-.circ-stats--fines .circ-stat[role="link"]:hover { transform: translateY(-2px); border-color: #cbd5e1; box-shadow: 0 10px 22px rgb(15 23 42 / 9%); }
-.circ-stats--fines .circ-stat[role="link"]:focus-visible { outline: 3px solid #fb923c; outline-offset: 3px; }
 
-.circ-stat span {
+.circ-stat > span {
   width: 36px;
   height: 36px;
   display: grid;
@@ -84,14 +85,14 @@
   font-weight: 650;
 }
 
-.circ-stat strong {
+.circ-stat > div > strong {
   display: block;
   margin: 4px 0 6px;
   font-size: 26px;
   letter-spacing: -.03em;
 }
 
-.circ-stat strong .circ-stat__unit {
+.circ-stat > div > strong .circ-stat__unit {
   display: inline !important;
   margin-left: 4px;
   color: #64748b;
@@ -108,73 +109,31 @@
 }
 
 .circ-stat--borrow { background: #fff7ed; }
-.circ-stat--borrow span { color: #c2410c; background: #ffedd5; }
+.circ-stat--borrow > span { color: #c2410c; background: #ffedd5; }
 .circ-stat--return { background: #f0fdf4; }
-.circ-stat--return span { color: #15803d; background: #dcfce7; }
+.circ-stat--return > span { color: #15803d; background: #dcfce7; }
 .circ-stat--overdue { background: #eff6ff; }
-.circ-stat--overdue span { color: #1d4ed8; background: #dbeafe; }
+.circ-stat--overdue > span { color: #1d4ed8; background: #dbeafe; }
 .circ-stat--fine { background: #fff1f2; }
-.circ-stat--fine span { color: #be123c; background: #ffe4e6; }
+.circ-stat--fine > span { color: #be123c; background: #ffe4e6; }
 
-/* The fines view gives the financial summary its own clear hierarchy. */
-.circ-stats--fines {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 12px;
-}
+/* Scope icon and headline styles to their own elements, not nested fee rows. */
+.circ-stat > div { min-width: 0; flex: 1; }
+.circ-stat > span { flex: 0 0 36px; }
+.circ-stat[role="link"] { cursor: pointer; }
+.circ-stat[role="link"]:focus-visible { outline: 3px solid #fb923c; outline-offset: 3px; }
+.circ-stat--fine { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px 12px; }
+.circ-stat--fine > div > strong { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.circ-fee-breakdown { grid-column: 1 / -1; min-width: 0; padding-top: 10px; border-top: 1px solid rgb(190 24 60 / 14%); }
+.circ-fee-breakdown__heading { margin: 0 0 6px; color: #881337; font-size: 12px; font-weight: 650; }
+.circ-fee-breakdown__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 8px; padding: 6px 0; }
+.circ-fee-breakdown__row > span { min-width: 0; color: #475569; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.circ-fee-breakdown__row > strong,
+.circ-fee-breakdown__waived > strong { margin: 0; color: #17211b; font-size: 13px; font-weight: 650; letter-spacing: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.circ-stat .circ-fee-breakdown__row > small { grid-column: 1 / -1; color: #64748b; font-size: 11px; font-weight: 400; }
+.circ-fee-breakdown__row > small b { color: #9f1239; font-weight: 600; }
+.circ-fee-breakdown__waived { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-top: 6px; color: #64748b; font-size: 12px; }
 
-.circ-stats--fines .circ-stat {
-  min-height: 92px;
-  height: fit-content;
-  align-items: flex-start;
-  padding: 14px 15px;
-  gap: 10px;
-  border-color: #e7ebf1;
-  box-shadow: 0 5px 16px rgb(15 23 42 / 3%);
-}
-
-.circ-stats--fines .circ-stat > div { min-width: 0; flex: 1; }
-.circ-stats--fines .circ-stat > span { flex: 0 0 36px; }
-.circ-stats--fines .circ-stat strong { margin: 3px 0 4px; font-size: 24px; }
-.circ-stats--fines .circ-stat--fine { grid-column: auto; min-height: 0; }
-.circ-stats--fines .circ-stat--fine > div { display: block; }
-.circ-stats--fines .circ-stat--fine strong { font-size: 23px; white-space: nowrap; }
-.circ-stats--fines .circ-stat--fine em { margin-top: 5px; }
-.circ-stats--fines .circ-stat--fine .circ-fee-breakdown { grid-column: auto; grid-row: auto; min-width: 0; margin-top: 9px; padding-top: 8px; border-top: 1px solid rgb(190 24 60 / 14%); color: #475569; font-size: 11px; line-height: 1.4; }
-.circ-stats--fines .circ-stat--fine { display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px; align-content: start; }
-.circ-stats--fines .circ-stat--fine > span { grid-column: 1; grid-row: 1; width: 30px; height: 30px; }
-.circ-stats--fines .circ-stat--fine > div { display: contents; }
-.circ-stats--fines .circ-stat--fine > div > small,
-.circ-stats--fines .circ-stat--fine > div > strong,
-.circ-stats--fines .circ-stat--fine > div > em { grid-column: 2; }
-.circ-stats--fines .circ-stat--fine > div > small { grid-row: 1; align-self: center; }
-.circ-stats--fines .circ-stat--fine > div > strong { grid-row: 2; margin: 4px 0 0; }
-.circ-stats--fines .circ-stat--fine > div > em { grid-row: 3; margin-top: 4px; }
-.circ-stats--fines .circ-stat--fine .circ-fee-breakdown { grid-column: 1 / -1; width: 100%; margin-top: 10px; }
-.circ-fee-breakdown__heading { margin: 0 0 5px; color: #881337; font-size: 10px; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
-.circ-fee-breakdown__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 8px; padding: 3px 0; }
-.circ-fee-breakdown__row > span { min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: #475569; font-weight: 650; white-space: nowrap; }
-.circ-fee-breakdown__row > span:hover { background: transparent; box-shadow: none; }
-.circ-fee-breakdown__row > span,
-.circ-fee-breakdown__waived > span {
-  display: inline !important;
-  width: auto !important;
-  min-width: 0;
-  height: auto !important;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: #475569;
-  white-space: nowrap;
-}
-.circ-fee-breakdown__row > strong { color: #17211b; font-size: 11px; white-space: nowrap; }
-.circ-fee-breakdown__row > small { grid-column: 1 / -1; color: #64748b; font-size: 10px; text-align: left; white-space: nowrap; }
-.circ-fee-breakdown__row > small b { color: #9f1239; font-weight: 700; }
-.circ-fee-breakdown__waived { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: #64748b; font-size: 10px; }
-.circ-fee-breakdown__waived:hover { background: transparent; box-shadow: none; }
-.circ-fee-breakdown__waived strong { color: #475569; }
 
 .circ-tabs {
   display: flex;
@@ -640,7 +599,7 @@
   font-size: 14px;
 }
 
-.circ-page--overdue .circ-stat strong {
+.circ-page--overdue .circ-stat > div > strong {
   font-size: 28px;
 }
 
@@ -871,7 +830,7 @@
   font-size: 12px;
 }
 
-.circ-page--loans .circ-stat strong {
+.circ-page--loans .circ-stat > div > strong {
   margin: 0;
   font-size: 21px;
 }
@@ -1375,7 +1334,7 @@
     padding: 8px 10px;
   }
 
-  .circ-page--loans .circ-stat strong {
+  .circ-page--loans .circ-stat > div > strong {
     font-size: 19px;
   }
 
@@ -2573,13 +2532,9 @@
 }
 
 @media (max-width: 1100px) {
-  .circ-stats--fines { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .circ-page:has(.circ-stats--fines) .circ-stats--fines { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .circ-page:has(.circ-stats--fines) .circ-stat { height: fit-content; }
-  .circ-stats--fines .circ-stat--fine { grid-column: auto; }
-  .circ-stats--fines .circ-stat--fine .circ-fee-breakdown { grid-column: 1 / -1; }
+  .circ-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 680px) {
-  .circ-page:has(.circ-stats--fines) .circ-stats--fines { grid-template-columns: 1fr; }
+  .circ-stats { grid-template-columns: 1fr; }
 }
