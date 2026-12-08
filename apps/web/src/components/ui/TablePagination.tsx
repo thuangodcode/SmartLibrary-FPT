@@ -1,11 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import './TablePagination.css';
 
-export function paginateItems<T>(items: T[], page: number, pageSize: number): T[] {
-  const start = (page - 1) * pageSize;
-  return items.slice(start, start + pageSize);
-}
-
 interface TablePaginationProps {
   page: number;
   pageSize: number;

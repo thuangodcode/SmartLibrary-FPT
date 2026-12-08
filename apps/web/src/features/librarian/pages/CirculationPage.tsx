@@ -21,7 +21,8 @@ import {
 } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
-import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
 import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
@@ -740,8 +741,8 @@ function LoansView() {
     item.barcode,
     item.code,
   ].some((value) => value?.toLocaleLowerCase('vi').includes(pendingTerm)));
-  const visibleRequestRows = paginateItems(filteredRequests, requestsPage, requestsPageSize);
-  useEffect(() => { setRequestsPage(1); }, [loansView, pendingSearch]);
+  const requestsPageCount = Math.max(1, Math.ceil(filteredRequests.length / requestsPageSize));
+  const visibleRequestRows = paginateItems(filteredRequests, Math.min(requestsPage, requestsPageCount), requestsPageSize);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const dueVisibleLoans = dueLoans.filter((loan) => {
@@ -1948,8 +1949,8 @@ function OverdueView() {
   });
   const visibleIncidents = incidents.filter((item) =>
     (incidentStatus === 'All' || item.status === incidentStatus) && inDateRange(item.createdAt, incidentDates));
-  useEffect(() => { setOverduePage(1); }, [overdueStatus, overdueDates]);
-  useEffect(() => { setIncidentsPage(1); }, [incidentStatus, incidentDates]);
+  const overduePageCount = Math.max(1, Math.ceil(visibleOverdue.length / overduePageSize));
+  const incidentsPageCount = Math.max(1, Math.ceil(visibleIncidents.length / overduePageSize));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2044,7 +2045,7 @@ function OverdueView() {
                 </tr>
               </thead>
               <tbody>
-                {paginateItems(visibleOverdue, overduePage, overduePageSize).map((loan) => (
+                {paginateItems(visibleOverdue, Math.min(overduePage, overduePageCount), overduePageSize).map((loan) => (
                   <tr key={loan.id}>
                     <td>{loan.readerName}</td>
                     <td>{loan.barcode} · {loan.bookTitle}</td>
@@ -2088,7 +2089,7 @@ function OverdueView() {
           <p className="circ-error" role="alert">Không thể tải hồ sơ sự cố. Hãy bấm “Làm mới” để thử lại.</p>
         ) : !visibleIncidents.length ? <p className="circ-empty">Không có hồ sơ phù hợp bộ lọc.</p> : (
           <div className="circ-table-wrap"><table className="circ-table"><thead><tr><th>Ngày tạo</th><th>Độc giả</th><th>Sách / mã vạch</th><th>Loại sự cố</th><th>Trạng thái</th><th>Số tiền</th><th>Thao tác</th></tr></thead><tbody>
-          {paginateItems(visibleIncidents, incidentsPage, overduePageSize).map((item) => (
+          {paginateItems(visibleIncidents, Math.min(incidentsPage, incidentsPageCount), overduePageSize).map((item) => (
             <tr key={item.id}><td>{formatDate(item.createdAt)}</td><td>{item.readerName}</td><td>{item.bookTitle}<small>{item.barcode}</small></td><td>{STATUS_LABELS[item.kind] ?? item.kind}{item.severity !== 'Unknown' ? ` · ${STATUS_LABELS[item.severity] ?? item.severity}` : ''}</td><td><span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span></td><td>{item.totalAmount > 0 ? formatMoney(item.totalAmount) : 'Chưa xác định'}</td><td><Link className="circ-btn" to={`/librarian/circulation/incidents/${item.id}`}>Xem chi tiết</Link></td></tr>
           ))}
           </tbody></table><TablePagination page={incidentsPage} pageSize={overduePageSize} totalItems={visibleIncidents.length} onPageChange={setIncidentsPage} label="hồ sơ" /></div>
@@ -2288,7 +2289,7 @@ function FinesView() {
     const timer = window.setTimeout(() => setSearch(searchInput), 400);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-  useEffect(() => { setFinePage(1); }, [search, feeType, status]);
+  const finePageCount = Math.max(1, Math.ceil(items.length / finePageSize));
 
   const load = useCallback(async (quiet = false, includePaidDuringCheckout = false) => {
     if (!quiet) setLoading(true);
@@ -2448,7 +2449,7 @@ function FinesView() {
                 </tr>
               </thead>
               <tbody>
-                {paginateItems(items, finePage, finePageSize).map((fine) => (
+                {paginateItems(items, Math.min(finePage, finePageCount), finePageSize).map((fine) => (
                   <tr key={fine.id}>
                     <td>{fine.code}</td>
                     <td>{fine.readerName}</td>

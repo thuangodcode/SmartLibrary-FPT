@@ -22,7 +22,8 @@ import { Link, useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
-import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
 import './AdminReportDetailPage.css';
 import './AdminReportsExperience.css';
 

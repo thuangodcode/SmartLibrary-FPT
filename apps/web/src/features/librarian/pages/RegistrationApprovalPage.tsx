@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { parseApiResponse } from '../../../lib/api';
-import TablePagination, { paginateItems } from '../../../components/ui/TablePagination';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
 import { matchesSearchText } from '../../../lib/searchText';
 import { API_BASE_URL } from '../../../config';
 import './RegistrationApprovalPage.css';
@@ -292,8 +293,8 @@ export const RegistrationApprovalPage: React.FC = () => {
       return true;
     });
   }, [registrations, filter, search]);
-  const visibleRegistrations = useMemo(() => paginateItems(filtered, tablePage, tablePageSize), [filtered, tablePage]);
-  useEffect(() => { setTablePage(1); }, [filter, search]);
+  const tablePageCount = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  const visibleRegistrations = useMemo(() => paginateItems(filtered, Math.min(tablePage, tablePageCount), tablePageSize), [filtered, tablePage, tablePageCount]);
 
   const selected = registrations.find((r) => r.id === selectedId);
   const markImageFailed = (url: string) => {
@@ -539,7 +540,7 @@ export const RegistrationApprovalPage: React.FC = () => {
                     })}
                   </tbody>
                 </table>
-                <TablePagination page={tablePage} pageSize={tablePageSize} totalItems={filtered.length} onPageChange={setTablePage} label="hồ sơ" />
+                <TablePagination page={Math.min(tablePage, tablePageCount)} pageSize={tablePageSize} totalItems={filtered.length} onPageChange={setTablePage} label="hồ sơ" />
                 </>
               )}
             </div>

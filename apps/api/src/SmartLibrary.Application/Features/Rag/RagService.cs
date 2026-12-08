@@ -70,26 +70,30 @@ public class RagService
         var cred = credential.Data!;
         // An explicit language or policy question is self-contained. Older turns must
         // not override its search intent (for example, Korean books becoming Chinese).
-        var searchQuery = BuildContextualQuery(conversationContext, query);
         var isReader = !AiSettingsService.IsStaff(role);
-        var readerBookSearch = isReader && SearchTopicGuard.IsBookSearch(searchQuery);
+        var isPolicyFollowUp = SearchTopicGuard.IsPolicyFollowUp(query);
+        var policyQuestion = SearchTopicGuard.IsPolicyQuestion(query) || isPolicyFollowUp;
+        var searchQuery = isPolicyFollowUp && !string.IsNullOrWhiteSpace(conversationContext)
+            ? BuildContextualQuery(conversationContext, query)
+            : query;
+        var readerBookSearch = isReader && !policyQuestion && SearchTopicGuard.IsBookSearch(query);
         var parts = SearchTopicGuard.SplitIntents(searchQuery);
-        if (parts.All(part => SearchTopicGuard.Parse(part).NeedsClarification))
+        if (!policyQuestion && parts.All(part => SearchTopicGuard.Parse(part).NeedsClarification))
             return Ok(SearchTopicGuard.ClarifyMessage(SearchTopicGuard.Parse(searchQuery)), []);
 
         try
         {
-            var (hits, exact) = await RetrieveAsync(cred, searchQuery, isReader, ct);
+            var (hits, exact) = await RetrieveAsync(cred, searchQuery, isReader, ct, policyQuestion);
             if (hits.Count == 0)
-                return Ok(EmptyAnswer(searchQuery), []);
+                return Ok(EmptyAnswer(searchQuery, policyQuestion), []);
 
-            var answerQuery = searchQuery;
-            var listing = ExplainLocally(answerQuery, hits);
+            var answerQuery = policyQuestion && isPolicyFollowUp ? query : searchQuery;
+            var listing = ExplainLocally(answerQuery, hits, policyQuestion);
             var exactBookOnlyResult = exact && hits.All(hit => string.Equals(
                 hit.SourceType, "book", StringComparison.OrdinalIgnoreCase));
             // Exact catalog matches are deterministic; all other answers use
             // the grounded prompt over the filtered retrieval set.
-            var answer = readerBookSearch || exactBookOnlyResult
+            var answer = policyQuestion || readerBookSearch || exactBookOnlyResult
                 ? listing
                 : await ExplainWithAiAsync(cred, answerQuery, conversationContext, hits, listing, ct);
 
@@ -224,18 +228,19 @@ public class RagService
         AiRuntimeCredential cred,
         string query,
         bool isReader,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool? forcePolicyQuestion = null)
     {
         var parts = SearchTopicGuard.SplitIntents(query);
         if (parts.Count == 1)
-            return await RetrieveOneAsync(cred, parts[0], isReader, ct);
+            return await RetrieveOneAsync(cred, parts[0], isReader, ct, forcePolicyQuestion);
 
         var perIntent = new List<(string Query, IReadOnlyList<RagSearchHit> Hits, bool Exact)>();
         foreach (var part in parts)
         {
             if (SearchTopicGuard.Parse(part).NeedsClarification)
                 continue;
-            var retrieved = await RetrieveOneAsync(cred, part, isReader, ct);
+            var retrieved = await RetrieveOneAsync(cred, part, isReader, ct, forcePolicyQuestion);
             perIntent.Add((part, retrieved.Hits, retrieved.Exact));
         }
 
@@ -270,10 +275,11 @@ public class RagService
         AiRuntimeCredential cred,
         string query,
         bool isReader,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool? forcePolicyQuestion = null)
     {
-        var policyQuestion = SearchTopicGuard.IsPolicyQuestion(query);
-        var readerBookSearch = isReader && SearchTopicGuard.IsBookSearch(query);
+        var policyQuestion = forcePolicyQuestion ?? SearchTopicGuard.IsPolicyQuestion(query);
+        var readerBookSearch = isReader && !policyQuestion && SearchTopicGuard.IsBookSearch(query);
         var catalog = policyQuestion
             ? Array.Empty<RagSearchHit>()
             : await _documents.SearchCatalogAsync(query, 15, ct);
@@ -303,6 +309,7 @@ public class RagService
                     .Where(hit => hit.Score >= MinRelevantScore)
                     .Where(hit => policyQuestion == string.Equals(
                         hit.SourceType, "policy", StringComparison.OrdinalIgnoreCase))
+                    .Where(hit => !policyQuestion || SearchTopicGuard.MatchesPolicyType(query, hit.Content))
                     .Where(hit => !readerBookSearch
                                   || string.Equals(hit.SourceType, "book", StringComparison.OrdinalIgnoreCase)));
             }
@@ -322,6 +329,10 @@ public class RagService
             ? semantic
             : await _documents.AttachBookFactsAsync(semantic, ct);
         var semanticOnTopic = SearchTopicGuard.FilterSemantic(query, withFacts);
+        if (policyQuestion)
+            semanticOnTopic = semanticOnTopic
+                .Where(hit => SearchTopicGuard.MatchesPolicyType(query, hit.Content))
+                .ToList();
         var rankedHits = MergeHits(catalogOnTopic, semanticOnTopic);
         if (policyQuestion && rankedHits.Count > 1)
         {
@@ -423,9 +434,9 @@ public class RagService
     private static string BuildContextualQuery(string? context, string query)
     {
         var currentIntent = SearchTopicGuard.Parse(query);
+        var policyFollowUp = SearchTopicGuard.IsPolicyFollowUp(query);
         if (currentIntent.Language is not null
-            || SearchTopicGuard.IsPolicyQuestion(query)
-            || !SearchTopicGuard.IsFollowUpQuestion(query))
+            || (!policyFollowUp && !SearchTopicGuard.IsFollowUpQuestion(query)))
             return query;
 
         var trimmed = string.Join('\n', (context ?? string.Empty)
@@ -436,12 +447,15 @@ public class RagService
             return query;
         if (trimmed.Length > 2000)
             trimmed = trimmed[^2000..];
-        return $"Ngữ cảnh gần nhất để hiểu đại từ hoặc câu hỏi nối tiếp: {trimmed}\nCâu hỏi hiện tại (ưu tiên nội dung câu này): {query}";
+        var contextual = $"Ngữ cảnh gần nhất để hiểu câu hỏi nối tiếp: {trimmed}\nCâu hỏi hiện tại (ưu tiên nội dung này): {query}";
+        return SearchTopicGuard.IsPolicyQuestion(query)
+            ? $"Câu hỏi chính sách hiện tại: {query}. {contextual}"
+            : contextual;
     }
 
-    private static string EmptyAnswer(string query)
+    private static string EmptyAnswer(string query, bool? forcePolicyQuestion = null)
     {
-        if (SearchTopicGuard.IsPolicyQuestion(query))
+        if (forcePolicyQuestion ?? SearchTopicGuard.IsPolicyQuestion(query))
             return "Chưa tìm thấy chính sách đang áp dụng phù hợp với câu hỏi. Vui lòng liên hệ Thủ thư để được hỗ trợ chính xác.";
 
         var intent = SearchTopicGuard.Parse(query);
@@ -461,10 +475,10 @@ public class RagService
         return "Thư viện chưa có sách khớp chủ đề này.";
     }
 
-    private static string ExplainLocally(string query, IReadOnlyList<RagSearchHit> hits)
+    private static string ExplainLocally(string query, IReadOnlyList<RagSearchHit> hits, bool? forcePolicyQuestion = null)
     {
         var policies = hits.Where(hit => hit.SourceType == "policy").ToList();
-        if (policies.Count > 0 && SearchTopicGuard.IsPolicyQuestion(query))
+        if (policies.Count > 0 && (forcePolicyQuestion ?? (SearchTopicGuard.IsPolicyQuestion(query) || SearchTopicGuard.IsPolicyFollowUp(query))))
         {
             var policy = policies[0];
             var name = policy.Title.Split('·', 2, StringSplitOptions.TrimEntries).Last();

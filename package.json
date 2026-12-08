@@ -9,7 +9,7 @@
     "build:api": "dotnet build apps/api/SmartLibrary.slnx",
     "test:api": "dotnet test apps/api/SmartLibrary.slnx",
     "dev:web": "npm --prefix apps/web run dev",
-    "dev:mobile": "npm --prefix apps/mobile start",
+    "dev:mobile": "npm --prefix apps/mobile start --",
     "build:mobile": "npm --prefix apps/mobile run typecheck",
     "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\" \"npm run dev:mobile\"",
     "dev:lan": "concurrently \"npm run dev:api:lan\" \"npm run dev:web\" \"npm run dev:mobile\"",

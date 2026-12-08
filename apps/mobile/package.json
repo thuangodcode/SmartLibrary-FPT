@@ -4,9 +4,9 @@
   "private": true,
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
-    "start": "expo start --lan --go",
-    "android": "expo start --lan --go --android",
-    "ios": "expo start --lan --go --ios",
+    "start": "node scripts/start-expo.mjs",
+    "android": "node scripts/start-expo.mjs --android",
+    "ios": "node scripts/start-expo.mjs --ios",
     "typecheck": "tsc --noEmit",
     "start:dev": "expo start --lan --dev-client",
     "build:ios:dev": "LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 expo run:ios",

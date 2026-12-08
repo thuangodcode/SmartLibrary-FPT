@@ -183,10 +183,12 @@ const LibrarianCategoriesPage: React.FC = () => {
   useEffect(() => {
     const term = bookSearchTerm.trim();
     if (!term) {
-      setBookSearchResults([]);
-      setBookSearchError(null);
-      setBookSearchLoading(false);
-      return;
+      const timer = window.setTimeout(() => {
+        setBookSearchResults([]);
+        setBookSearchError(null);
+        setBookSearchLoading(false);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {

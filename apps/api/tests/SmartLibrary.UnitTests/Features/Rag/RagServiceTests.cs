@@ -1096,6 +1096,35 @@ public class RagServiceTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task AskAsync_DamagedBookPolicyFollowUp_DoesNotSearchOrReturnCatalogBooks()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<RagSearchHit>());
+        _documents.Setup(item => item.SearchAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new RagSearchHit { SourceType = "book", SourceId = Guid.NewGuid(), Title = "Unrelated book", Score = 0.99 }
+            });
+        _gemini.Setup(item => item.EmbedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { 0.1f, 0.2f });
+
+        var result = await _sut.AskAsync("Nếu sách hư hỏng thì sao", "Reader", null,
+            "Câu hỏi trước: Làm sao để tôi trả sách?\nTrả lời: Theo CS02, hạn trả là 10 ngày.");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Sources.Should().BeEmpty();
+        result.Data.Answer.Should().Contain("Chưa tìm thấy chính sách");
+        _documents.Verify(item => item.SearchCatalogAsync(
+            It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _documents.Verify(item => item.SearchAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _documents.Verify(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _gemini.Verify(item => item.GenerateAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private void EnableReaderAi()
     {
         _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))

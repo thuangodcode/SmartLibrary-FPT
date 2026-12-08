@@ -187,10 +187,10 @@ const LibrarianCopiesPage: React.FC = () => {
   const { showToast } = useToast();
   const location = useLocation();
   const navigate = useNavigate();
-  const readTabFromUrl = () => {
+  const readTabFromUrl = useCallback(() => {
     const requestedTab = new URLSearchParams(location.search).get('tab');
     return requestedTab === 'sorting' || requestedTab === 'locations' ? requestedTab : 'copies';
-  };
+  }, [location.search]);
   const [tab, setTab] = useState<'copies' | 'sorting' | 'locations'>(readTabFromUrl);
   const [copies, setCopies] = useState<CopyItem[]>([]);
   const [qrCopy, setQrCopy] = useState<CopyQrLabel | null>(null);
@@ -353,15 +353,17 @@ const LibrarianCopiesPage: React.FC = () => {
   useEffect(() => {
     const term = shelfSearch.trim();
     if (tab !== 'locations' || term.length < 1) {
-      setShelfBookSearchResults([]);
-      setShelfBookSearchLoading(false);
-      return;
+      const timer = window.setTimeout(() => {
+        setShelfBookSearchResults([]);
+        setShelfBookSearchLoading(false);
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
     let cancelled = false;
     const controller = new AbortController();
-    setShelfBookSearchResults([]);
-    setShelfBookSearchLoading(true);
     const timer = window.setTimeout(async () => {
+      setShelfBookSearchResults([]);
+      setShelfBookSearchLoading(true);
       try {
         const params = new URLSearchParams({ search: term, limit: '8' });
         const response = await fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers, signal: controller.signal });
@@ -404,14 +406,15 @@ const LibrarianCopiesPage: React.FC = () => {
     return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
   }, [shelfSearchOpen]);
 
-  useEffect(() => { setActiveShelfSearchResult(0); }, [shelfBookSearchResults]);
-
   const selectedCopyBookId = selectedCopyBook?.id;
   useEffect(() => {
     const nextTab = readTabFromUrl();
-    setTab(nextTab);
-    if (nextTab === 'sorting') setSortingBooksLoading(true);
-  }, [location.search]);
+    const timer = window.setTimeout(() => {
+      setTab(nextTab);
+      if (nextTab === 'sorting') setSortingBooksLoading(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [readTabFromUrl]);
 
   const refreshData = useCallback(async () => {
     setLoading(true);

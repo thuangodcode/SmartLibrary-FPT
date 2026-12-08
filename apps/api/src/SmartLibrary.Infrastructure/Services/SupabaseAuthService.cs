@@ -243,7 +243,7 @@ public class SupabaseAuthService : IIdentityProvider
     {
         IsSuccess = false,
         ErrorCode = "AUTH_INVALID_CREDENTIALS",
-        ErrorMessage = "Email, tÃªn Ä‘Äƒng nháº­p hoáº·c máº­t kháº©u khÃ´ng Ä‘Ãºng."
+        ErrorMessage = "Email, tên đăng nhập hoặc mật khẩu không đúng."
     };
 
     private async Task<string?> ResolveLoginEmailAsync(string identifier)
