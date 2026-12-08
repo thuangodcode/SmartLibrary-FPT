@@ -152,7 +152,6 @@ export const DEFAULT_PARAMS: Record<PolicyType, PolicyParameter[]> = {
     { key: 'allow_reservation', value: 'true', label: 'Cho phép đặt trước' },
     { key: 'hold_hours', value: '', label: 'Thời gian giữ sách (giờ)' },
     { key: 'pickup_deadline_hours', value: '', label: 'Hạn nhận sách (giờ)' },
-    { key: 'pickup_capacity_per_slot', value: '', label: 'Số lượt nhận tối đa mỗi khung giờ' },
     { key: 'pickup_days_ahead', value: '2', label: 'Số ngày đặt lịch nhận trước tối đa' },
   ],
   FineFee: [
@@ -177,7 +176,7 @@ const WINDOW_DAY_KEYS = new Set(['self_renew_before_days', 'self_renew_after_day
 const HOUR_KEYS = new Set(['hold_hours', 'pickup_deadline_hours', 'pickup_slot_minutes']);
 const COUNT_KEYS = new Set([
   'max_books', 'max_books_student', 'max_books_lecturer',
-  'max_renewals', 'pickup_capacity_per_slot', 'pickup_days_ahead',
+  'max_renewals', 'pickup_days_ahead',
 ]);
 const FEE_KEYS = new Set([
   'overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee',

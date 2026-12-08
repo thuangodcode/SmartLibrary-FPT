@@ -1,5 +1,10 @@
-import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LibraryBig, Star, X } from "lucide-react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowRight, BookPlus, Check, ChevronDown, LibraryBig, Send, Star, X } from "lucide-react";
+import { API_BASE_URL } from "../../../config";
+import { parseApiResponse } from "../../../lib/api";
+import { useAuthStore } from "../../auth/store/useAuthStore";
 import { BookCard } from "../components/BookCard";
 import HomeFooter from "../components/HomeFooter";
 import HomeNavbar from "../components/HomeNavbar";
@@ -8,21 +13,107 @@ import { toBookCardData } from "../utils/toBookCardData";
 import "./HomePage.css";
 import "./HomeCatalogPage.css";
 
+interface SortOption {
+  value: string;
+  label: string;
+}
+
+const SortDropdown: React.FC<{
+  label: string;
+  value: string;
+  options: SortOption[];
+  onChange: (value: string) => void;
+}> = ({ label, value, options, onChange }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? options[0]?.label;
+
+  useEffect(() => {
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setIsOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
+
+  return (
+    <div className={`catalog-sort-dropdown${isOpen ? " is-open" : ""}`} ref={rootRef}>
+      <button type="button" className="catalog-sort-dropdown__trigger" aria-haspopup="listbox" aria-expanded={isOpen} onClick={() => setIsOpen((open) => !open)}>
+        <span>{label}</span><strong>{selectedLabel}</strong><ChevronDown aria-hidden="true" />
+      </button>
+      <div className="catalog-sort-dropdown__menu" role="listbox" aria-label={label}>
+        {options.map((option) => (
+          <button type="button" role="option" aria-selected={option.value === value} key={option.value} onClick={() => { onChange(option.value); setIsOpen(false); }}>
+            {option.label}{option.value === value && <Check aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const borrowSortOptions = [
+  { value: "", label: "Mặc định" },
+  { value: "borrows-asc", label: "Ít đến nhiều" },
+  { value: "borrows-desc", label: "Nhiều đến ít" },
+];
+
+const reviewSortOptions = [
+  { value: "", label: "Mặc định" },
+  { value: "reviews-asc", label: "Ít đến nhiều" },
+  { value: "reviews-desc", label: "Nhiều đến ít" },
+];
+
 const HomeCatalogPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const user = useAuthStore((state) => state.user);
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const [requestTitle, setRequestTitle] = useState("");
+  const [requestAuthor, setRequestAuthor] = useState("");
+  const [requestIsbn, setRequestIsbn] = useState("");
+  const [requestDetails, setRequestDetails] = useState("");
+  const [requestMessage, setRequestMessage] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
   const activeCategory = searchParams.get("category") ?? "";
   const search = searchParams.get("q") ?? "";
   const isRecommendations = searchParams.get("view") === "recommended";
-  const sortByReviewCount = searchParams.get("sort")?.startsWith("reviews") ?? false;
-  const reviewCountAscending = searchParams.get("sort") === "reviews-asc";
+  const sort = searchParams.get("sort") ?? "";
+  const sortByReviewCount = sort.startsWith("reviews-");
+  const reviewCountAscending = sort === "reviews-asc";
+  const sortByBorrowCount = sort.startsWith("borrows-");
+  const borrowCountAscending = sort === "borrows-asc";
   const requestedPage = Number(searchParams.get("page") ?? 1);
   const page =
     Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const categoriesQuery = useHomeCategories();
-  const booksQuery = useHomeBooks(activeCategory, search, page, !isRecommendations, sortByReviewCount, reviewCountAscending);
+  const booksQuery = useHomeBooks(activeCategory, search, page, !isRecommendations, sortByReviewCount, reviewCountAscending, 20, sortByBorrowCount, borrowCountAscending);
   const allBooksQuery = useHomeBooks("", "", 1, !isRecommendations);
   const highlightsQuery = useHomeBookHighlights(isRecommendations);
+  const requestTypesQuery = useQuery({
+    queryKey: ["catalog-book-request-types", accessToken],
+    enabled: user?.role === "Reader" && Boolean(accessToken),
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${API_BASE_URL}/api/v1/support/request-types`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      });
+      const result = await parseApiResponse<{ success?: boolean; data?: Array<{ id: string; name: string }>; error?: string }>(response);
+      if (!response.ok || !result?.success || !Array.isArray(result.data)) {
+        throw new Error(result?.error || "Không tải được loại yêu cầu hỗ trợ.");
+      }
+      return result.data;
+    },
+  });
   const categories = categoriesQuery.data ?? [];
   const categoryName = categories.find(
     (category) => category.id === activeCategory,
@@ -47,18 +138,68 @@ const HomeCatalogPage = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const toggleReviewSort = () => {
+  const selectSort = (value: string) => {
     const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("sort", !sortByReviewCount ? "reviews-desc" : reviewCountAscending ? "reviews-desc" : "reviews-asc");
+    if (value) nextParams.set("sort", value);
+    else nextParams.delete("sort");
     nextParams.delete("page");
     setSearchParams(nextParams);
   };
 
-  const clearReviewSort = () => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("sort");
-    nextParams.delete("page");
-    setSearchParams(nextParams);
+  const submitBookRequest = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!accessToken || user?.role !== "Reader") {
+      navigate("/login", { state: { from: location } });
+      return;
+    }
+    const title = requestTitle.trim();
+    const requestTypes = requestTypesQuery.data ?? [];
+    const requestType = requestTypes.find((type) => /đề xuất|bổ sung sách|yêu cầu sách|book suggestion|book request/i.test(type.name))
+      ?? requestTypes.find((type) => /góp ý|other|khác/i.test(type.name))
+      ?? requestTypes[0];
+    if (!title) {
+      setRequestError("Hãy nhập tên sách bạn muốn thư viện bổ sung.");
+      return;
+    }
+    if (!requestType) {
+      setRequestError("Chưa có loại đơn hỗ trợ để tiếp nhận đề xuất sách. Vui lòng liên hệ Thủ thư.");
+      return;
+    }
+
+    setRequestBusy(true);
+    setRequestError(null);
+    setRequestMessage(null);
+    try {
+      const content = [
+        "ĐỀ XUẤT BỔ SUNG SÁCH CHƯA CÓ TRÊN KỆ",
+        `Tên sách: ${title}`,
+        requestAuthor.trim() ? `Tác giả: ${requestAuthor.trim()}` : null,
+        requestIsbn.trim() ? `ISBN: ${requestIsbn.trim()}` : null,
+        requestDetails.trim() ? `Mô tả thêm: ${requestDetails.trim()}` : null,
+        "Độc giả muốn được thông báo khi thư viện bổ sung sách để có thể đặt trước.",
+      ].filter(Boolean).join("\n");
+      const form = new FormData();
+      form.set("RequestTypeId", requestType.id);
+      form.set("Content", content);
+      const response = await fetch(`${API_BASE_URL}/api/v1/support/complaints`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: form,
+      });
+      const result = await parseApiResponse<{ success?: boolean; error?: string }>(response);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || "Không gửi được đề xuất sách.");
+      }
+      setRequestTitle("");
+      setRequestAuthor("");
+      setRequestIsbn("");
+      setRequestDetails("");
+      setRequestMessage("Đã gửi đề xuất đến Thủ thư. Khi sách được bổ sung vào danh mục, bạn có thể đặt trước tại trang chi tiết sách.");
+    } catch (caught) {
+      setRequestError(caught instanceof Error ? caught.message : "Không gửi được đề xuất sách.");
+    } finally {
+      setRequestBusy(false);
+    }
   };
 
   return (
@@ -186,25 +327,54 @@ const HomeCatalogPage = () => {
               </div>
             </div>
 
-            <div className="catalog-sort-toolbar" aria-label="Sắp xếp sách">
+            <div className="catalog-sort-toolbar" aria-label="Lọc và sắp xếp sách">
               <span><Star aria-hidden="true" /> Sắp xếp theo</span>
-              <button type="button" className={`catalog-sort-button${sortByReviewCount ? " is-active" : ""}`} aria-pressed={sortByReviewCount} onClick={toggleReviewSort}>
-                {sortByReviewCount && (reviewCountAscending ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />)}
-                Lượt đánh giá {sortByReviewCount ? (reviewCountAscending ? "· ít trước" : "· nhiều trước") : ""}
-              </button>
-              {sortByReviewCount && <button type="button" className="catalog-sort-reset" onClick={clearReviewSort}>Mặc định</button>}
+              <SortDropdown label="Lượt mượn" value={sortByBorrowCount ? sort : ""} options={borrowSortOptions} onChange={selectSort} />
+              <SortDropdown label="Lượt đánh giá" value={sortByReviewCount ? sort : ""} options={reviewSortOptions} onChange={selectSort} />
             </div>
 
-            {(activeCategory || search || sortByReviewCount) && (
+            {(activeCategory || search || sortByReviewCount || sortByBorrowCount) && (
               <div className="catalog-active-filters">
                 {categoryName && <span>{categoryName}</span>}
                 {search && <span>Từ khóa: {search}</span>}
                 {sortByReviewCount && <span>{reviewCountAscending ? "Ít lượt đánh giá trước" : "Nhiều lượt đánh giá trước"}</span>}
+                {sortByBorrowCount && <span>{borrowCountAscending ? "Ít lượt mượn trước" : "Nhiều lượt mượn trước"}</span>}
                 <button type="button" onClick={clearFilters}>
                   <X aria-hidden="true" /> Xóa bộ lọc
                 </button>
               </div>
             )}
+
+            {false && <section className="catalog-unlisted-request" aria-labelledby="catalog-unlisted-title">
+              <div className="catalog-unlisted-heading">
+                <BookPlus aria-hidden="true" />
+                <div>
+                  <span>KHÔNG TÌM THẤY SÁCH TRÊN KỆ?</span>
+                  <h3 id="catalog-unlisted-title">Gửi mô tả sách bạn muốn thư viện bổ sung</h3>
+                  <p>Thủ thư sẽ xem xét đề xuất. Khi sách được thêm vào danh mục, bạn có thể đặt trước tại trang chi tiết sách.</p>
+                </div>
+              </div>
+              {user?.role === "Reader" ? <form onSubmit={(event) => void submitBookRequest(event)}>
+                <div className="catalog-unlisted-fields">
+                  <label>Tên sách<input value={requestTitle} onChange={(event) => setRequestTitle(event.target.value)} maxLength={200} placeholder="Tên sách bạn đang tìm" required /></label>
+                  <label>Tác giả<input value={requestAuthor} onChange={(event) => setRequestAuthor(event.target.value)} maxLength={160} placeholder="Nếu bạn biết" /></label>
+                  <label>ISBN<input value={requestIsbn} onChange={(event) => setRequestIsbn(event.target.value)} maxLength={32} placeholder="Không bắt buộc" /></label>
+                </div>
+                <label className="catalog-unlisted-details">Mô tả thêm<textarea value={requestDetails} onChange={(event) => setRequestDetails(event.target.value)} maxLength={1200} rows={2} placeholder="Môn học, chủ đề hoặc thông tin giúp Thủ thư nhận diện sách" /></label>
+                <div className="catalog-unlisted-submit-row">
+                  <span>Đề xuất được gửi đến Thủ thư qua mục Hỗ trợ.</span>
+                  <button type="submit" disabled={requestBusy || requestTypesQuery.isPending}>
+                    <Send aria-hidden="true" /> {requestBusy ? "Đang gửi…" : "Gửi đề xuất sách"}
+                  </button>
+                </div>
+                {requestError && <p className="catalog-unlisted-feedback is-error" role="alert">{requestError}</p>}
+                {requestMessage && <p className="catalog-unlisted-feedback" role="status">{requestMessage}</p>}
+                {requestTypesQuery.isError && user?.role === "Reader" && <p className="catalog-unlisted-feedback is-error" role="alert">{requestTypesQuery.error?.message ?? "Không tải được loại yêu cầu hỗ trợ."}</p>}
+              </form> : <div className="catalog-unlisted-submit-row">
+                <span>Đăng nhập bằng tài khoản độc giả để gửi đề xuất sách.</span>
+                <button type="button" onClick={() => navigate("/login", { state: { from: location } })}>Đăng nhập</button>
+              </div>}
+            </section>}
 
             {booksQuery.isPending ? (
               <div className="catalog-book-grid" aria-label="Đang tải đầu sách">

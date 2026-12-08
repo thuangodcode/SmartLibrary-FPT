@@ -199,13 +199,6 @@ const BookDetailPage = () => {
       setBorrowSuccessOpen(true);
       await queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] });
       await queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] });
-      setPickupSlots((slots) => {
-        const nextSlots = slots
-          .map((slot) => ({ ...slot, remainingCapacity: slot.remainingCapacity - 1 }))
-          .filter((slot) => slot.remainingCapacity > 0);
-        setSelectedPickupAt((current) => (nextSlots.some((s) => s.pickupAt === current) ? current : nextSlots[0]?.pickupAt ?? ''));
-        return nextSlots;
-      });
       setPickupSlotsVersion((v) => v + 1);
     },
     onError: (error) => showToast({ type: 'error', title: 'Không thể mượn sách', message: error.message }),
@@ -580,7 +573,6 @@ const BookDetailPage = () => {
                   return <button type="button" key={period} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
                     <strong>{period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}</strong>
                     <span>{period === 'morning' ? '08:00–12:00' : '13:00–17:00'}</span>
-                    {slot && <small>{isAvailable ? `Còn ${slot.remainingCapacity} lượt nhận` : 'Đã hết lượt nhận'}</small>}
                   </button>;
                 })}
               </div>

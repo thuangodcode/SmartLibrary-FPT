@@ -1,4 +1,5 @@
 using System.Text;
+using System.Globalization;
 using SmartLibrary.Application.Common;
 using SmartLibrary.Application.Features.Ai;
 using SmartLibrary.Application.Features.Notifications;
@@ -482,14 +483,28 @@ public class RagService
         {
             var policy = policies[0];
             var name = policy.Title.Split('·', 2, StringSplitOptions.TrimEntries).Last();
-            var description = policy.Content
+            var contentLines = policy.Content
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            var description = contentLines
                 .FirstOrDefault(line => line.StartsWith("Mô tả:", StringComparison.OrdinalIgnoreCase))?
-                .Replace("Mô tả:", string.Empty, StringComparison.OrdinalIgnoreCase)
-                .Trim();
+                .Replace("Mô tả:", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+            var policyCode = contentLines
+                .FirstOrDefault(line => line.StartsWith("Mã:", StringComparison.OrdinalIgnoreCase))?
+                .Replace("Mã:", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+            var parametersLine = contentLines
+                .FirstOrDefault(line => line.StartsWith("Tham số:", StringComparison.OrdinalIgnoreCase))?
+                .Replace("Tham số:", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+
+            var answerFromParameter = BuildPolicyParameterAnswer(query, name, policyCode, parametersLine);
+            if (answerFromParameter is not null)
+                return answerFromParameter;
+
             return string.IsNullOrWhiteSpace(description)
-                ? $"Theo chính sách \"{name}\" của thư viện. Vui lòng liên hệ Thủ thư để biết thêm chi tiết."
-                : $"Theo chính sách \"{name}\", {description}";
+                ? $"Chính sách \"{name}\" hiện chưa ghi mức tiền cụ thể cho trường hợp này. Vui lòng liên hệ Thủ thư để được xác nhận."
+                : SearchTopicGuard.Fold(description).Contains("cau hinh", StringComparison.Ordinal)
+                    ? $"Chính sách \"{name}\" hiện chưa ghi rõ thông số áp dụng trong dữ liệu thư viện. Vui lòng liên hệ Thủ thư để được xác nhận."
+                    : $"Theo chính sách \"{name}\", {description}";
         }
 
         var books = hits.Where(hit => hit.SourceType == "book").ToList();
@@ -548,6 +563,218 @@ public class RagService
             builder.Append("Bạn muốn lọc theo chuyên ngành nào (thương mại, công nghệ thông tin, kỹ thuật)?");
 
         return builder.ToString().Trim();
+    }
+
+    private static string? BuildPolicyParameterAnswer(string query, string policyName, string? policyCode, string? parametersLine)
+    {
+        var foldedQuery = SearchTopicGuard.Fold(query);
+        var parameters = (parametersLine ?? string.Empty)
+            .Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(item => item.Split('=', 2, StringSplitOptions.TrimEntries))
+            .Where(parts => parts.Length == 2)
+            // Keep the complete parameter key. Truncating at the first space made
+            // distinct legacy labels such as "Phí mất sách" collide on "Phí".
+            .Select(parts => new
+            {
+                Key = NormalizePolicyParameterKey(parts[0]),
+                Value = parts[1].Split(' ', 2, StringSplitOptions.TrimEntries)[0]
+            })
+            .Where(item => item.Key.Length > 0)
+            // Older indexed policy documents can contain duplicate labels. Use
+            // the last indexed value instead of failing the entire chat request.
+            .GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Last().Value, StringComparer.OrdinalIgnoreCase);
+
+        var citation = string.IsNullOrWhiteSpace(policyCode) ? policyName : policyCode;
+        if (foldedQuery.Contains("mat sach", StringComparison.Ordinal)
+            || foldedQuery.Contains("lost book", StringComparison.Ordinal))
+        {
+            var amount = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
+            return amount is null
+                ? $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp mất sách. Vui lòng liên hệ Thủ thư để được xác nhận."
+                : $"Mất sách: mức bồi thường là {amount} đồng/cuốn theo chính sách {citation}.";
+        }
+
+        if (foldedQuery.Contains("hu hong", StringComparison.Ordinal)
+            || foldedQuery.Contains("sach hong", StringComparison.Ordinal)
+            || foldedQuery.Contains("damaged", StringComparison.Ordinal))
+        {
+            var lightDamage = ReadPolicyAmount(parameters, "damage_fee", "damaged_book_fee");
+            var severeDamage = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
+            if (lightDamage is not null && severeDamage is not null)
+                return $"Theo chính sách {citation}: hư hỏng nhẹ là {lightDamage} đồng/cuốn; hư hỏng nặng hoặc mất sách là {severeDamage} đồng/cuốn.";
+            if (lightDamage is not null)
+                return $"Mức bồi thường hư hỏng sách theo chính sách {citation} là {lightDamage} đồng/cuốn. Vui lòng liên hệ Thủ thư nếu sách hư hỏng nặng.";
+            if (severeDamage is not null)
+                return $"Mức bồi thường hư hỏng nặng hoặc mất sách theo chính sách {citation} là {severeDamage} đồng/cuốn.";
+            return $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp sách hư hỏng. Vui lòng liên hệ Thủ thư để được xác nhận.";
+        }
+
+        if (foldedQuery.Contains("qua han", StringComparison.Ordinal)
+            || foldedQuery.Contains("tre han", StringComparison.Ordinal)
+            || foldedQuery.Contains("tra muon", StringComparison.Ordinal)
+            || foldedQuery.Contains("overdue", StringComparison.Ordinal))
+        {
+            var amount = ReadPolicyAmount(parameters, "overdue_fee_per_day");
+            return amount is null
+                ? $"Chính sách {citation} hiện chưa ghi mức phí trả muộn cụ thể. Vui lòng liên hệ Thủ thư để được xác nhận."
+                : $"Phí trả sách muộn theo chính sách {citation} là {amount} đồng/ngày quá hạn.";
+        }
+
+        if (foldedQuery.Contains("dat truoc", StringComparison.Ordinal)
+            || foldedQuery.Contains("giu sach", StringComparison.Ordinal)
+            || foldedQuery.Contains("reservation", StringComparison.Ordinal))
+        {
+            var reservationAllowed = ReadPolicyBoolean(parameters, "allow_reservation");
+            if (reservationAllowed == false)
+                return $"Theo chính sách {citation}, hiện thư viện chưa cho phép đặt trước sách đang được mượn. Vui lòng liên hệ Thủ thư để được hỗ trợ.";
+
+            var pickupHours = ReadPolicyValue(parameters, "pickup_deadline_hours");
+            var holdHours = ReadPolicyValue(parameters, "hold_hours");
+            var timing = new List<string>();
+            if (pickupHours is not null)
+                timing.Add($"bạn cần nhận sách trong {pickupHours} giờ kể từ khi có thông báo");
+            if (holdHours is not null)
+                timing.Add($"sách được giữ trong {holdHours} giờ");
+
+            var instruction = reservationAllowed == true
+                ? "Bạn có thể đặt trước sách đang được mượn bằng cách mở trang chi tiết sách và chọn “Đặt trước sách”."
+                : "Để đặt trước, mở trang chi tiết sách và chọn “Đặt trước sách”; nếu không thấy nút này, hãy liên hệ Thủ thư.";
+            return timing.Count == 0
+                ? $"Theo chính sách {citation}, {instruction}"
+                : $"Theo chính sách {citation}, {instruction} {string.Join("; ", timing)}.";
+        }
+
+        if (!foldedQuery.Contains("gia han", StringComparison.Ordinal)
+            && (foldedQuery.Contains("toi da", StringComparison.Ordinal)
+                || foldedQuery.Contains("han muc muon", StringComparison.Ordinal)
+                || foldedQuery.Contains("gioi han muon", StringComparison.Ordinal)
+                || foldedQuery.Contains("how many books", StringComparison.Ordinal)))
+        {
+            var studentLimit = ReadPolicyValue(parameters, "max_books_student");
+            var lecturerLimit = ReadPolicyValue(parameters, "max_books_lecturer");
+            var sharedLimit = ReadPolicyValue(parameters, "max_books");
+            if (studentLimit is not null && lecturerLimit is not null)
+                return $"Hạn mức mượn theo chính sách {citation}: học sinh, sinh viên tối đa {studentLimit} cuốn; cán bộ, giảng viên tối đa {lecturerLimit} cuốn cùng lúc.";
+            if (sharedLimit is not null)
+                return $"Hạn mức mượn theo chính sách {citation} là tối đa {sharedLimit} cuốn cùng lúc.";
+            if (studentLimit is not null || lecturerLimit is not null)
+                return $"Hạn mức mượn theo chính sách {citation}: {(studentLimit is null ? string.Empty : $"học sinh, sinh viên tối đa {studentLimit} cuốn")}{(studentLimit is not null && lecturerLimit is not null ? "; " : string.Empty)}{(lecturerLimit is null ? string.Empty : $"cán bộ, giảng viên tối đa {lecturerLimit} cuốn")} cùng lúc.";
+            return $"Chính sách {citation} hiện chưa ghi con số hạn mức mượn cụ thể. Vui lòng liên hệ Thủ thư để được xác nhận.";
+        }
+
+        if (foldedQuery.Contains("thoi han muon", StringComparison.Ordinal)
+            || foldedQuery.Contains("bao lau muon", StringComparison.Ordinal)
+            || foldedQuery.Contains("han tra", StringComparison.Ordinal)
+            || foldedQuery.Contains("loan period", StringComparison.Ordinal))
+        {
+            var vietnameseDays = ReadPolicyValue(parameters, "max_days_vi", "max_days");
+            var foreignDays = ReadPolicyValue(parameters, "max_days_foreign", "max_days_en");
+            if (vietnameseDays is not null && foreignDays is not null)
+                return $"Thời hạn theo chính sách {citation}: sách tiếng Việt {vietnameseDays} ngày; sách ngoại văn/song ngữ {foreignDays} ngày.";
+            if (vietnameseDays is not null || foreignDays is not null)
+                return $"Thời hạn mượn theo chính sách {citation} là {(vietnameseDays ?? foreignDays)} ngày.";
+            return $"Chính sách {citation} hiện chưa ghi số ngày mượn cụ thể. Vui lòng liên hệ Thủ thư để được xác nhận.";
+        }
+
+        if (foldedQuery.Contains("gia han", StringComparison.Ordinal)
+            || foldedQuery.Contains("renew", StringComparison.Ordinal))
+        {
+            var renewals = ReadPolicyValue(parameters, "max_renewals");
+            var renewalDays = ReadPolicyValue(parameters, "renewal_days", "renewal_days_vi", "renewal_days_foreign", "renewal_days_en");
+            if (renewals is not null && renewalDays is not null)
+                return $"Theo chính sách {citation}, mỗi cuốn được gia hạn tối đa {renewals} lần, mỗi lần thêm {renewalDays} ngày nếu đủ điều kiện.";
+            if (renewals is not null)
+                return $"Theo chính sách {citation}, mỗi cuốn được gia hạn tối đa {renewals} lần nếu đủ điều kiện.";
+            if (renewalDays is not null)
+                return $"Theo chính sách {citation}, mỗi lần gia hạn thêm {renewalDays} ngày nếu đủ điều kiện.";
+            return $"Chính sách {citation} hiện chưa ghi rõ số lượt hoặc số ngày gia hạn. Vui lòng liên hệ Thủ thư để được xác nhận.";
+        }
+
+        return null;
+    }
+
+    private static string NormalizePolicyParameterKey(string key)
+    {
+        var trimmed = key.Trim();
+        var canonicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "lost_book_fee", "lost_fee", "damage_fee", "damaged_book_fee", "overdue_fee_per_day",
+            "allow_reservation", "pickup_deadline_hours", "hold_hours",
+            "max_books", "max_books_student", "max_books_lecturer", "max_days", "max_days_vi",
+            "max_days_foreign", "max_days_en", "max_renewals", "renewal_days", "renewal_days_vi",
+            "renewal_days_foreign", "renewal_days_en"
+        };
+        if (canonicalKeys.Contains(trimmed))
+            return trimmed;
+
+        var folded = SearchTopicGuard.Fold(trimmed);
+        if (folded.Contains("cho phep dat truoc", StringComparison.Ordinal))
+            return "allow_reservation";
+        if (folded.Contains("han nhan sach", StringComparison.Ordinal)
+            || folded.Contains("pickup deadline", StringComparison.Ordinal))
+            return "pickup_deadline_hours";
+        if (folded.Contains("thoi gian giu sach", StringComparison.Ordinal)
+            || folded.Contains("hold time", StringComparison.Ordinal))
+            return "hold_hours";
+        if ((folded.Contains("mat sach", StringComparison.Ordinal)
+                || folded.Contains("sach mat", StringComparison.Ordinal)
+                || folded.Contains("lost book", StringComparison.Ordinal))
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
+            return "lost_book_fee";
+        if ((folded.Contains("hu hong nang", StringComparison.Ordinal)
+                || folded.Contains("hu hong nhe", StringComparison.Ordinal)
+                || folded.Contains("damaged", StringComparison.Ordinal))
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
+            return folded.Contains("nang", StringComparison.Ordinal) ? "lost_book_fee" : "damage_fee";
+        if ((folded.Contains("qua han", StringComparison.Ordinal)
+                || folded.Contains("tra muon", StringComparison.Ordinal)
+                || folded.Contains("overdue", StringComparison.Ordinal))
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
+            return "overdue_fee_per_day";
+
+        return trimmed;
+    }
+
+    private static string? ReadPolicyValue(IReadOnlyDictionary<string, string> parameters, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (parameters.TryGetValue(key, out var raw)
+                && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
+                return value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
+        }
+
+        return null;
+    }
+
+    private static string? ReadPolicyAmount(IReadOnlyDictionary<string, string> parameters, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (parameters.TryGetValue(key, out var raw)
+                && decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
+                return amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
+        }
+
+        return null;
+    }
+
+    private static bool? ReadPolicyBoolean(IReadOnlyDictionary<string, string> parameters, params string[] keys)
+    {
+        foreach (var key in keys)
+        {
+            if (!parameters.TryGetValue(key, out var raw))
+                continue;
+            if (bool.TryParse(raw, out var value))
+                return value;
+            if (raw == "1" || raw.Equals("yes", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (raw == "0" || raw.Equals("no", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        return null;
     }
 
     private static IReadOnlyList<RagSearchHit> MergeHits(
@@ -642,6 +869,10 @@ public class RagService
     private static string Sanitize(string message)
     {
         var text = message.Replace("apiKey=", "apiKey=***", StringComparison.OrdinalIgnoreCase);
+        if (text.Contains("same key", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("already been added", StringComparison.OrdinalIgnoreCase))
+            return "Dữ liệu chính sách đang bị trùng khóa. Vui lòng thử lại; hệ thống đã ghi nhận lỗi để kiểm tra.";
+
         if (text.Contains("embedding", StringComparison.OrdinalIgnoreCase)
             && (text.Contains("not found", StringComparison.OrdinalIgnoreCase)
                 || text.Contains("not supported", StringComparison.OrdinalIgnoreCase)

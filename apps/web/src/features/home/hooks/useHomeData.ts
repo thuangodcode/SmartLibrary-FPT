@@ -83,9 +83,9 @@ export function useHomeCategories() {
   });
 }
 
-export function useHomeBooks(categoryId: string, search: string, page: number, enabled = true, sortByReviewCount = false, reviewCountAscending = false, pageSize = 20) {
+export function useHomeBooks(categoryId: string, search: string, page: number, enabled = true, sortByReviewCount = false, reviewCountAscending = false, pageSize = 20, sortByBorrowCount = false, borrowCountAscending = false) {
   return useQuery({
-    queryKey: ['public-home-books', categoryId, search, page, sortByReviewCount, reviewCountAscending, pageSize],
+    queryKey: ['public-home-books', categoryId, search, page, sortByReviewCount, reviewCountAscending, sortByBorrowCount, borrowCountAscending, pageSize],
     enabled,
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
@@ -97,6 +97,10 @@ export function useHomeBooks(categoryId: string, search: string, page: number, e
       if (sortByReviewCount) {
         params.set('sortByReviewCount', 'true');
         params.set('reviewCountAscending', String(reviewCountAscending));
+      }
+      if (sortByBorrowCount) {
+        params.set('sortByBorrowCount', 'true');
+        params.set('borrowCountAscending', String(borrowCountAscending));
       }
 
       const response = await fetch(`${API_BASE_URL}/api/v1/books?${params}`, { signal });

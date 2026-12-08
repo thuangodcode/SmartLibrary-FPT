@@ -11,6 +11,7 @@ using SmartLibrary.Application.Features.Circulation.DTOs;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
 using SmartLibrary.Infrastructure.Persistence;
+using SmartLibrary.Infrastructure.Text;
 
 namespace SmartLibrary.Api.Controllers;
 
@@ -124,7 +125,7 @@ public class BookCopiesController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var term = AppDbContext.Unaccent(search.Trim().ToLower());
+            var term = VietnameseText.Fold(search);
             query = query.Where(copy =>
                 copy.Barcode.ToLower().Contains(term) ||
                 EF.Functions.ILike(copy.Book.Title, $"%{term}%") ||

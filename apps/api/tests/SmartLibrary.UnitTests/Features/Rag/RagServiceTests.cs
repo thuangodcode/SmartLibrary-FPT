@@ -1125,6 +1125,90 @@ public class RagServiceTests
             It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task AskAsync_LostBookFine_ReturnsConfiguredAmountInsteadOfGenericPolicyDescription()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new RagSearchHit
+                {
+                    SourceType = "policy",
+                    SourceId = Guid.NewGuid(),
+                    Title = "CS05 · Phạt trả sách quá hạn",
+                    Content = "Loại: chính sách thư viện (policy)\nMã: CS05\nNhóm: FineFee\nMô tả: Mức phạt theo ngày khi trả muộn.\nTham số: overdue_fee_per_day=7000 (Phí quá hạn mỗi ngày); damage_fee=20000 (Phí hư hỏng nhẹ); lost_book_fee=100000 (Phí hư nặng / mất sách)",
+                    Score = 0.93
+                }
+            });
+        _gemini.Setup(item => item.EmbedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { 0.1f, 0.2f });
+
+        var result = await _sut.AskAsync("Mất sách thì sẽ bị phạt bao nhiêu", "Reader");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Answer.Should().Contain("100.000 đồng/cuốn");
+        result.Data.Answer.Should().NotContain("cấu hình được");
+        result.Data.Sources.Should().ContainSingle(source => source.Title.Contains("CS05", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AskAsync_BorrowLimit_ReturnsReaderLimitsFromPolicyParameters()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new RagSearchHit
+                {
+                    SourceType = "policy",
+                    SourceId = Guid.NewGuid(),
+                    Title = "CS01 · Hạn mức mượn",
+                    Content = "Mã: CS01\nNhóm: BorrowLimit\nMô tả: Hạn mức mượn sách.\nTham số: max_books_student=10; max_books_lecturer=20",
+                    Score = 0.92
+                }
+            });
+        _gemini.Setup(item => item.EmbedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { 0.1f, 0.2f });
+
+        var result = await _sut.AskAsync("Tôi được mượn tối đa bao nhiêu cuốn?", "Reader");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Answer.Should().Contain("học sinh, sinh viên tối đa 10 cuốn");
+        result.Data.Answer.Should().Contain("cán bộ, giảng viên tối đa 20 cuốn");
+        result.Data.Answer.Should().NotContain("cấu hình");
+    }
+
+    [Fact]
+    public async Task AskAsync_RenewalLimit_ReturnsCountAndDurationFromPolicyParameters()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new RagSearchHit
+                {
+                    SourceType = "policy",
+                    SourceId = Guid.NewGuid(),
+                    Title = "CS03 · Gia hạn",
+                    Content = "Mã: CS03\nNhóm: Renewal\nMô tả: Gia hạn tài liệu.\nTham số: max_renewals=2; renewal_days=7",
+                    Score = 0.92
+                }
+            });
+        _gemini.Setup(item => item.EmbedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { 0.1f, 0.2f });
+
+        var result = await _sut.AskAsync("Mỗi cuốn được gia hạn tối đa bao nhiêu lần?", "Reader");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Answer.Should().Contain("tối đa 2 lần");
+        result.Data.Answer.Should().Contain("thêm 7 ngày");
+        result.Data.Answer.Should().NotContain("cấu hình");
+    }
+
     private void EnableReaderAi()
     {
         _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))

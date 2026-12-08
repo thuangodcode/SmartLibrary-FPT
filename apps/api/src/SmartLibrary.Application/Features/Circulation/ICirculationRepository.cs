@@ -25,10 +25,7 @@ public interface ICirculationRepository
     Task<int> CountActiveLoansAsync(Guid readerId, Guid? exceptLoanId, CancellationToken ct);
     Task<bool> HasOverdueLoansAsync(Guid readerId, DateTime asOfUtc, CancellationToken ct);
     Task<bool> HasUnpaidFinesAsync(Guid readerId, CancellationToken ct, Guid? exceptBorrowRecordId = null);
-    Task<int> CountPickupRequestsAsync(DateTime pickupAt, CancellationToken ct);
-    Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(IReadOnlyList<DateTime> pickupTimes, CancellationToken ct);
     Task LockBorrowReaderAsync(Guid readerId, CancellationToken ct);
-    Task LockPickupSlotAsync(DateTime pickupAt, CancellationToken ct);
     Task LockReservationBookAsync(Guid bookId, CancellationToken ct);
     Task<bool> HasOtherBorrowRequestAsync(Guid copyId, Guid exceptLoanId, CancellationToken ct);
     Task<IReadOnlyList<Guid>> GetExpiredPickupRequestIdsAsync(DateTime expiredBeforeUtc, int limit, CancellationToken ct);

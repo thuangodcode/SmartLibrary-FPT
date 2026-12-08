@@ -36,7 +36,7 @@ public static class PolicyParameterRules
     private static readonly HashSet<string> CountKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "max_books", "max_books_student", "max_books_lecturer",
-        "max_renewals", "pickup_capacity_per_slot", "pickup_days_ahead"
+        "max_renewals", "pickup_days_ahead"
     };
 
     private static readonly HashSet<string> FeeKeys = new(StringComparer.OrdinalIgnoreCase)

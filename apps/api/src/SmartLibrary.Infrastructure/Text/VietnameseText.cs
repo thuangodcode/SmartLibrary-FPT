@@ -3,7 +3,7 @@ using System.Text;
 
 namespace SmartLibrary.Infrastructure.Text;
 
-internal static class VietnameseText
+public static class VietnameseText
 {
     public static string Fold(string? value)
     {

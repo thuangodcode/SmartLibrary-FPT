@@ -9,7 +9,7 @@ namespace SmartLibrary.Application.Features.Books;
 /// </summary>
 public interface IBookRepository : IRepository<Book>
 {
-    Task<PagedResult<Book>> GetPagedAsync(int page, int pageSize, string? search = null, Guid? categoryId = null, bool sortByReviewCount = false, bool reviewCountAscending = false, CancellationToken ct = default, bool sortByBorrowCount = false);
+    Task<PagedResult<Book>> GetPagedAsync(int page, int pageSize, string? search = null, Guid? categoryId = null, bool sortByReviewCount = false, bool reviewCountAscending = false, CancellationToken ct = default, bool sortByBorrowCount = false, bool borrowCountAscending = false);
     Task<Book?> GetByIsbnAsync(string isbn, CancellationToken ct = default);
     Task<bool> IsCodeTakenAsync(string code, CancellationToken ct = default);
     Task<Book?> GetWithDetailsAsync(Guid id, CancellationToken ct = default);
