@@ -158,7 +158,6 @@ public static class CirculationRules
     {
         var zone = LibraryTimeZone();
         var today = TimeZoneInfo.ConvertTime(now, zone).Date;
-        var capacity = settings.PickupCapacityPerSlot;
         var slots = new List<DateTimeOffset>();
 
         var maxDaysAhead = Math.Clamp(settings.PickupDaysAhead, 0, 2);
@@ -174,13 +173,14 @@ public static class CirculationRules
                 var pickupAt = new DateTimeOffset(pickupLocal, zone.GetUtcOffset(pickupLocal));
                 var sessionEndLocal = DateTime.SpecifyKind(date.AddHours(endHour), DateTimeKind.Unspecified);
                 var sessionEnd = new DateTimeOffset(sessionEndLocal, zone.GetUtcOffset(sessionEndLocal));
-                if (capacity > 0 && now < sessionEnd)
+                if (now < sessionEnd)
                 {
                     slots.Add(pickupAt);
                 }
             }
         }
 
+        var capacity = Math.Max(1, settings.PickupCapacityPerSlot);
         return slots.Select(pickupAt => new PickupSlotDto(pickupAt, capacity, capacity)).ToList();
     }
 

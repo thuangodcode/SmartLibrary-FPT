@@ -3,6 +3,7 @@ using SmartLibrary.Application.Features.Policies;
 using SmartLibrary.Application.Features.Policies.DTOs;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
+using SmartLibrary.Infrastructure.Text;
 
 namespace SmartLibrary.Infrastructure.Persistence.Repositories;
 
@@ -31,7 +32,7 @@ public class PolicyRuleRepository : IPolicyRuleRepository
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = AppDbContext.Unaccent(search.Trim().ToLower());
+            var q = VietnameseText.Fold(search);
             query = query.Where(p =>
                 AppDbContext.Unaccent(p.Code.ToLower()).Contains(q) ||
                 AppDbContext.Unaccent(p.Name.ToLower()).Contains(q) ||

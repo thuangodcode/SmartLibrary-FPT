@@ -162,31 +162,32 @@ public class CirculationService
         await ExpireUncollectedPickupsAsync(ct);
         var settings = await _repository.GetSettingsAsync(ct);
         var slots = CirculationRules.PickupSlots(settings, DateTimeOffset.UtcNow);
-        var counts = await _repository.GetPickupRequestCountsAsync(
-            slots.Select(slot => slot.PickupAt.UtcDateTime).ToList(), ct);
+        var pickupTimes = slots.Select(slot => slot.PickupAt.UtcDateTime).ToArray();
+        var requestsBySlot = await _repository.GetPickupRequestCountsAsync(pickupTimes, ct);
 
         int? readerRemainingQuota = null;
-        int? readerMaxCapacity = null;
+        int? readerCapacity = null;
         if (readerId.HasValue && readerId.Value != Guid.Empty)
         {
             var reader = await _repository.FindReaderAsync(readerId.Value.ToString(), ct);
             if (reader != null)
             {
-                var maxBooks = CirculationRules.MaxBooksFor(settings, reader.ReaderType) ?? settings.MaxBooks ?? settings.PickupCapacityPerSlot;
-                var activeLoans = await _repository.CountActiveLoansAsync(reader.Id, null, ct);
-                readerRemainingQuota = Math.Max(0, maxBooks - activeLoans);
-                readerMaxCapacity = maxBooks;
+                var maxBooks = CirculationRules.MaxBooksFor(settings, reader.ReaderType) ?? settings.MaxBooks;
+                if (maxBooks.HasValue)
+                {
+                    readerCapacity = maxBooks.Value;
+                    var activeLoans = await _repository.CountActiveLoansAsync(reader.Id, null, ct);
+                    readerRemainingQuota = Math.Max(0, maxBooks.Value - activeLoans);
+                }
             }
         }
 
         return slots
             .Select(slot =>
             {
-                var slotRemaining = Math.Max(0, slot.Capacity - counts.GetValueOrDefault(slot.PickupAt.UtcDateTime));
-                var remaining = readerRemainingQuota.HasValue
-                    ? Math.Min(slotRemaining, readerRemainingQuota.Value)
-                    : slotRemaining;
-                var capacity = readerMaxCapacity ?? slot.Capacity;
+                var capacity = Math.Min(slot.Capacity, readerCapacity ?? slot.Capacity);
+                var slotRemaining = Math.Max(0, slot.Capacity - requestsBySlot.GetValueOrDefault(slot.PickupAt.UtcDateTime));
+                var remaining = Math.Min(capacity, Math.Min(slotRemaining, readerRemainingQuota ?? capacity));
                 return slot with
                 {
                     RemainingCapacity = remaining,
@@ -450,7 +451,6 @@ public class CirculationService
             if (loan.Status != BorrowStatus.Pending)
                 return Result<CirculationLoanDto>.Failure("Yêu cầu này không còn chờ xác nhận.");
             await _repository.LockBorrowReaderAsync(loan.ReaderId, ct);
-            await _repository.LockPickupSlotAsync(loan.PickupAt ?? DateTime.UtcNow, ct);
             var currentSettings = await _repository.GetSettingsAsync(ct);
             var currentReader = await _repository.FindReaderAsync(loan.ReaderId.ToString(), ct);
             if (currentReader is null)
@@ -1431,7 +1431,6 @@ public class CirculationService
         return await _repository.InTransactionAsync(async () =>
         {
             await _repository.LockBorrowReaderAsync(readerId, ct);
-            await _repository.LockPickupSlotAsync(pickupAt.UtcDateTime, ct);
 
             var currentSettings = await _repository.GetSettingsAsync(ct);
             var currentReader = await _repository.FindReaderAsync(readerId.ToString(), ct);
@@ -1448,9 +1447,10 @@ public class CirculationService
             if (!CirculationRules.IsPickupSlot(currentSettings, pickupAt, DateTimeOffset.UtcNow))
                 return Result<CirculationLoanDto>.Failure("Khung giờ nhận sách không còn hợp lệ. Vui lòng chọn lại.");
 
-            var requestsInSlot = await _repository.CountPickupRequestsAsync(pickupAt.UtcDateTime, ct);
-            if (requestsInSlot >= currentSettings.PickupCapacityPerSlot)
-                return Result<CirculationLoanDto>.Failure("Khung giờ này đã đủ số lượt nhận. Vui lòng chọn khung giờ khác.");
+            await _repository.LockPickupSlotAsync(pickupAt.UtcDateTime, ct);
+            var pickupRequests = await _repository.CountPickupRequestsAsync(pickupAt.UtcDateTime, ct);
+            if (pickupRequests >= Math.Max(1, currentSettings.PickupCapacityPerSlot))
+                return Result<CirculationLoanDto>.Failure("Khung giờ nhận sách đã đủ số lượt. Vui lòng chọn khung giờ khác.");
 
             var copy = await _repository.FindAvailableCopyForBookAsync(bookId, ct);
             var copyError = await CheckCopyAsync(copy, readerId, ct);

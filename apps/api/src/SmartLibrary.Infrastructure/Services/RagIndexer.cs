@@ -274,7 +274,7 @@ public class RagIndexer : IRagIndexer
     {
         var parameters = string.Join(
             "; ",
-            policy.Parameters.Select(param => $"{param.DisplayLabel ?? param.ParamKey}={param.ParamValue}"));
+            policy.Parameters.Select(param => $"{param.ParamKey}={param.ParamValue} ({param.DisplayLabel ?? param.ParamKey})"));
         var title = $"{policy.Code} · {policy.Name}";
 
         var builder = new StringBuilder();

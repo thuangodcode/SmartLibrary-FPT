@@ -75,9 +75,10 @@ public class BooksController : ControllerBase
         [FromQuery] bool sortByReviewCount = false,
         [FromQuery] bool reviewCountAscending = false,
         [FromQuery] bool sortByBorrowCount = false,
+        [FromQuery] bool borrowCountAscending = false,
         CancellationToken ct = default)
     {
-        var result = await _bookService.GetPagedAsync(page, pageSize, search, categoryId, sortByReviewCount, reviewCountAscending, ct, sortByBorrowCount);
+        var result = await _bookService.GetPagedAsync(page, pageSize, search, categoryId, sortByReviewCount, reviewCountAscending, ct, sortByBorrowCount, borrowCountAscending);
         return Ok(ApiResponse<object>.Ok(result.Items, new
         {
             result.TotalCount,
@@ -86,7 +87,8 @@ public class BooksController : ControllerBase
             result.TotalPages,
             result.HasPrevious,
             result.HasNext,
-            SortByBorrowCount = sortByBorrowCount
+            SortByBorrowCount = sortByBorrowCount,
+            BorrowCountAscending = borrowCountAscending
         }));
     }
 

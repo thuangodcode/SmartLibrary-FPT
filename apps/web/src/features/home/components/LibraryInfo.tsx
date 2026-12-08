@@ -78,7 +78,7 @@ export const LibraryInfo: React.FC = () => {
             </div>
 
             <ul className="space-y-3 text-xs text-slate-300 leading-relaxed list-disc list-inside">
-              <li>Hạn mức mượn, thời hạn và số lần gia hạn theo chính sách hiện hành do Admin cấu hình.</li>
+              <li>Tra hạn mức và thời gian gia hạn trong mục Chính sách; hạn trả cụ thể được ghi trên phiếu mượn. Nếu phát sinh phí, số tiền áp dụng hiển thị trên phiếu phạt.</li>
               <li>Hạn trả và phí phạt hiển thị đúng số liệu trên phiếu mượn / phiếu phạt của hệ thống.</li>
               <li>Bảo quản sách cẩn thận, không gạch chân hoặc làm rách trang.</li>
               <li>Xuất trình thẻ sinh viên hoặc ứng dụng Mobile khi qua cửa soát vé.</li>

@@ -822,6 +822,12 @@
   box-shadow: none;
 }
 
+/* The fine card hides its icon on the loans dashboard. Collapse its old
+   icon column too, otherwise the summary is forced into a 36px grid track. */
+.circ-page--loans .circ-stat--fine {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .circ-page--loans .circ-stat > span {
   display: none;
 }
@@ -833,6 +839,11 @@
 .circ-page--loans .circ-stat > div > strong {
   margin: 0;
   font-size: 21px;
+}
+
+.circ-page--loans .circ-stat--fine > div > strong {
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .circ-page--loans .circ-stat em {

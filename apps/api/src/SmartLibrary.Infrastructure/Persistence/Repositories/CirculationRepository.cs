@@ -6,6 +6,7 @@ using SmartLibrary.Application.Features.Circulation;
 using SmartLibrary.Application.Features.Circulation.DTOs;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
+using SmartLibrary.Infrastructure.Text;
 
 namespace SmartLibrary.Infrastructure.Persistence.Repositories;
 
@@ -131,7 +132,8 @@ public class CirculationRepository : ICirculationRepository
             query = query.Where(x => x.BorrowDate < borrowedBeforeUtc.Value);
         var total = await query.CountAsync(ct);
         var rows = await query
-            .OrderByDescending(x => x.Status == BorrowStatus.Rejected ? x.UpdatedAt : x.ReturnDate ?? x.BorrowDate ?? x.CreatedAt)
+            .OrderBy(x => x.Status == BorrowStatus.Returned ? 1 : 0)
+            .ThenByDescending(x => x.Status == BorrowStatus.Rejected ? x.UpdatedAt : x.ReturnDate ?? x.BorrowDate ?? x.CreatedAt)
             .ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
@@ -168,7 +170,7 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationReaderOptionDto>> SearchReaderOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = AppDbContext.Unaccent(search.Trim().ToLower());
+        var query = VietnameseText.Fold(search);
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.UserProfiles.AsNoTracking()
             .Where(x => !x.IsDeleted && x.Role.Name == "Reader"
@@ -184,7 +186,7 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationBookOptionDto>> SearchBookOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = AppDbContext.Unaccent(search.Trim().ToLower());
+        var query = VietnameseText.Fold(search);
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.Books.AsNoTracking()
             .Where(x => !x.IsDeleted
@@ -262,30 +264,31 @@ public class CirculationRepository : ICirculationRepository
              || (x.Status == BorrowStatus.Borrowed && x.DueDate.HasValue && x.DueDate.Value < overdueStart)), ct);
     }
 
-    public Task<int> CountPickupRequestsAsync(DateTime pickupAt, CancellationToken ct)
-        => _db.BorrowRecords.CountAsync(x =>
-            x.PickupAt == pickupAt &&
-            (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved), ct);
+    public Task LockBorrowReaderAsync(Guid readerId, CancellationToken ct)
+        => _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({readerId.ToString()})::bigint)", ct);
+
+    public Task LockPickupSlotAsync(DateTime pickupAtUtc, CancellationToken ct)
+        => _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({"pickup:" + pickupAtUtc.ToUniversalTime().ToString("O")})::bigint)", ct);
+
+    public Task<int> CountPickupRequestsAsync(DateTime pickupAtUtc, CancellationToken ct)
+        => _db.BorrowRecords.CountAsync(x => x.PickupAt == pickupAtUtc
+            && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved), ct);
 
     public async Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(
-        IReadOnlyList<DateTime> pickupTimes, CancellationToken ct)
+        IReadOnlyList<DateTime> pickupTimesUtc, CancellationToken ct)
     {
-        if (pickupTimes.Count == 0) return new Dictionary<DateTime, int>();
-        return await _db.BorrowRecords
-            .Where(x => x.PickupAt.HasValue && pickupTimes.Contains(x.PickupAt.Value)
+        var times = pickupTimesUtc.Distinct().ToArray();
+        if (times.Length == 0) return new Dictionary<DateTime, int>();
+
+        return await _db.BorrowRecords.AsNoTracking()
+            .Where(x => x.PickupAt.HasValue && times.Contains(x.PickupAt.Value)
                 && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
             .GroupBy(x => x.PickupAt!.Value)
             .Select(group => new { PickupAt = group.Key, Count = group.Count() })
             .ToDictionaryAsync(x => x.PickupAt, x => x.Count, ct);
     }
-
-    public Task LockBorrowReaderAsync(Guid readerId, CancellationToken ct)
-        => _db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtext({readerId.ToString()})::bigint)", ct);
-
-    public Task LockPickupSlotAsync(DateTime pickupAt, CancellationToken ct)
-        => _db.Database.ExecuteSqlInterpolatedAsync(
-            $"SELECT pg_advisory_xact_lock(hashtext({pickupAt.ToString("O")})::bigint)", ct);
 
     public Task LockReservationBookAsync(Guid bookId, CancellationToken ct)
         => _db.Database.ExecuteSqlInterpolatedAsync(
@@ -399,7 +402,7 @@ public class CirculationRepository : ICirculationRepository
 
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = AppDbContext.Unaccent(search.Trim().ToLower());
+            var q = VietnameseText.Fold(search);
             query = query.Where(x =>
                 AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
                 x.BorrowRecord.BookCopy.Barcode.ToLower().Contains(q) ||
@@ -883,9 +886,9 @@ public class CirculationRepository : ICirculationRepository
             AllowReservation = !reservation.ContainsKey("allow_reservation") || ReadBool(reservation, "allow_reservation"),
             HoldHours = ReadInt(reservation, "hold_hours"),
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
-            PickupCapacityPerSlot = Math.Max(1, ReadInt(reservation, "pickup_capacity_per_slot") ?? 5),
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
             PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
+            PickupCapacityPerSlot = Math.Clamp(ReadInt(reservation, "pickup_capacity_per_slot") ?? 5, 1, 200),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
     }
@@ -1098,7 +1101,7 @@ public class CirculationRepository : ICirculationRepository
     {
         if (string.IsNullOrWhiteSpace(search))
             return query;
-        var q = AppDbContext.Unaccent(search.Trim().ToLower());
+        var q = VietnameseText.Fold(search);
         return query.Where(x =>
             AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
             AppDbContext.Unaccent(x.Reader.Email.ToLower()).Contains(q) ||

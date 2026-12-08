@@ -19,7 +19,7 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
         _catalog = catalog;
     }
 
-    public async Task<PagedResult<Book>> GetPagedAsync(int page, int pageSize, string? search = null, Guid? categoryId = null, bool sortByReviewCount = false, bool reviewCountAscending = false, CancellationToken ct = default, bool sortByBorrowCount = false)
+    public async Task<PagedResult<Book>> GetPagedAsync(int page, int pageSize, string? search = null, Guid? categoryId = null, bool sortByReviewCount = false, bool reviewCountAscending = false, CancellationToken ct = default, bool sortByBorrowCount = false, bool borrowCountAscending = false)
     {
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -54,7 +54,9 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
                     .GroupBy(record => record.BookCopy.BookId)
                     .Select(group => new { BookId = group.Key, Count = group.Count() })
                     .ToDictionaryAsync(item => item.BookId, item => item.Count, ct);
-                ranked = ranked.OrderByDescending(item => borrowCounts.GetValueOrDefault(item.Book.Id))
+                ranked = (borrowCountAscending
+                        ? ranked.OrderBy(item => borrowCounts.GetValueOrDefault(item.Book.Id))
+                        : ranked.OrderByDescending(item => borrowCounts.GetValueOrDefault(item.Book.Id)))
                     .ThenByDescending(item => item.Score).ThenBy(item => item.Book.Title).ToList();
             }
             else if (sortByReviewCount)
@@ -108,7 +110,7 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
         }
 
         var totalCount = await query.CountAsync(ct);
-        var orderedQuery = OrderCatalog(query, _context, sortByReviewCount, reviewCountAscending, sortByBorrowCount);
+        var orderedQuery = OrderCatalog(query, _context, sortByReviewCount, reviewCountAscending, sortByBorrowCount, borrowCountAscending);
 
         var items = await orderedQuery
             .AsSplitQuery()
@@ -164,12 +166,16 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
     }
 
     // Correlated counts translate to SQL without the problematic GroupJoin/DefaultIfEmpty.
-    public static IQueryable<Book> OrderCatalog(IQueryable<Book> query, AppDbContext context, bool sortByReviewCount, bool reviewCountAscending, bool sortByBorrowCount)
+    public static IQueryable<Book> OrderCatalog(IQueryable<Book> query, AppDbContext context, bool sortByReviewCount, bool reviewCountAscending, bool sortByBorrowCount, bool borrowCountAscending = false)
     {
         if (sortByBorrowCount)
-            return query.OrderByDescending(book => context.BorrowRecords.Count(record =>
+            return (borrowCountAscending
+                    ? query.OrderBy(book => context.BorrowRecords.Count(record =>
+                        !record.IsDeleted && record.BookCopy.BookId == book.Id &&
+                        (record.Status == BorrowStatus.Borrowed || record.Status == BorrowStatus.Returned || record.Status == BorrowStatus.Overdue)))
+                    : query.OrderByDescending(book => context.BorrowRecords.Count(record =>
                     !record.IsDeleted && record.BookCopy.BookId == book.Id &&
-                    (record.Status == BorrowStatus.Borrowed || record.Status == BorrowStatus.Returned || record.Status == BorrowStatus.Overdue)))
+                    (record.Status == BorrowStatus.Borrowed || record.Status == BorrowStatus.Returned || record.Status == BorrowStatus.Overdue))))
                 .ThenBy(book => book.Title).ThenBy(book => book.Id);
 
         if (sortByReviewCount)

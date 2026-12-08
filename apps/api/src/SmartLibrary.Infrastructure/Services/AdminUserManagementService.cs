@@ -18,6 +18,7 @@ using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
 using SmartLibrary.Domain.Exceptions;
 using SmartLibrary.Infrastructure.Persistence;
+using SmartLibrary.Infrastructure.Text;
 
 namespace SmartLibrary.Infrastructure.Services;
 
@@ -85,7 +86,7 @@ public sealed class AdminUserManagementService : IAdminUserManagementService
 
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var term = AppDbContext.Unaccent(query.Trim().ToLowerInvariant());
+            var term = VietnameseText.Fold(query);
             users = users.Where(user =>
                 AppDbContext.Unaccent(user.FullName.ToLower()).Contains(term) ||
                 AppDbContext.Unaccent(user.Email.ToLower()).Contains(term) ||

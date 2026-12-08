@@ -36,6 +36,7 @@ const TOPICS = [
   { id: 'services', label: 'Dịch vụ & tiện ích', description: 'Tra cứu, đặt trước và các dịch vụ khác', icon: LibraryBig, questions: ['Làm sao để đặt trước một cuốn sách đang được mượn?', 'Thư viện có những dịch vụ nào?'] },
   { id: 'general', label: 'Câu hỏi chung', description: 'Thông tin thư viện hoặc chủ đề khác', icon: Sparkles, questions: DEFAULT_QUESTIONS },
 ];
+const VISIBLE_TOPICS = TOPICS.slice(0, 3);
 
 type ChatTopic = typeof TOPICS[number];
 
@@ -371,7 +372,7 @@ const RagAskPanel = () => {
                     <div><strong>Hôm nay bạn muốn tìm hiểu điều gì?</strong><p>Chọn một chủ đề để trợ lý tập trung vào đúng thông tin bạn cần.</p></div>
                   </div>
                   <div className="rag-topic-grid" role="radiogroup" aria-label="Chủ đề trò chuyện">
-                    {TOPICS.map((topic) => {
+                    {VISIBLE_TOPICS.map((topic) => {
                       const TopicIcon = topic.icon;
                       return <button type="button" role="radio" aria-checked={selectedTopic?.id === topic.id} className={`rag-topic-option${selectedTopic?.id === topic.id ? ' is-selected' : ''}`} key={topic.id} onClick={() => setSelectedTopic(topic)}>
                         <span><TopicIcon size={17} /></span><strong>{topic.label}</strong><small>{topic.description}</small>

@@ -375,7 +375,17 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
     fines: 'fines',
   };
   const statLabels = ['Đang mượn', 'Đã trả', 'Quá hạn', 'Tổng phí đã thu'];
-  const openStat = (target: CirculationTab) => navigate(target === 'loans' ? `${tabPath(target)}?view=list` : tabPath(target));
+  const openStat = (target: CirculationTab) => {
+    if (target === 'loans') {
+      navigate(`${tabPath(target)}?view=list`);
+      return;
+    }
+    if (target === 'return') {
+      navigate(`${tabPath('loans')}?view=list&status=Returned`);
+      return;
+    }
+    navigate(tabPath(target));
+  };
   return (
     <>
       <nav className="circ-crumb" aria-label="Breadcrumb">
@@ -544,6 +554,7 @@ function LoansView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const search = params.get('q') ?? '';
+  const requestedStatus = params.get('status') ?? '';
   const borrowedFrom = params.get('borrowedFrom') ?? '';
   const borrowedTo = params.get('borrowedTo') ?? '';
   const page = Number(params.get('page') ?? '1') || 1;
@@ -557,7 +568,9 @@ function LoansView() {
 
   const load = useCallback(async () => {
     try {
-      const query = new URLSearchParams({ page: String(page), pageSize: '20', status: 'Borrowed' });
+      const query = new URLSearchParams({ page: String(page), pageSize: '20' });
+      // Default to all statuses; status cards and the filter can narrow it.
+      if (requestedStatus && requestedStatus !== 'All') query.set('status', requestedStatus);
       if (search.trim()) query.set('search', search.trim());
       if (borrowedFrom) query.set('borrowedFrom', borrowedFrom);
       if (borrowedTo) query.set('borrowedTo', borrowedTo);
@@ -573,7 +586,7 @@ function LoansView() {
     } finally {
       setLoading(false);
     }
-  }, [borrowedFrom, borrowedTo, headers, page, search, showToast]);
+  }, [borrowedFrom, borrowedTo, headers, page, requestedStatus, search, showToast]);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -994,8 +1007,16 @@ function LoansView() {
         <div className="circ-main">
           <div className="circ-card">
             <div className="circ-card-head">
-              <h2>Danh sách mượn sách</h2>
+              <h2>{requestedStatus === 'Returned' ? 'Danh sách sách đã trả' : 'Danh sách mượn sách'}</h2>
               <div className="circ-toolbar">
+                <label className="circ-date-filter">Trạng thái
+                  <select value={requestedStatus || 'All'} onChange={(event) => setFilter('status', event.target.value)}>
+                    <option value="Borrowed">Đang mượn</option>
+                    <option value="Returned">Đã trả</option>
+                    <option value="Overdue">Quá hạn</option>
+                    <option value="All">Tất cả</option>
+                  </select>
+                </label>
                 <DebouncedSearchInput key={search} value={search} onSearch={(value) => setFilter('q', value)} />
                 <label className="circ-date-filter">Từ ngày
                   <input type="date" value={borrowedFrom} max={borrowedTo || undefined}
