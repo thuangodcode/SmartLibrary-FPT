@@ -35,7 +35,7 @@ export default function LibrarianAiSearchHistoryPage() {
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<LibrarianBookSearchHistoryItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<LibrarianBookSearchHistoryItem | null>(null);
   const invalidRange = fromDate > toDate;
@@ -50,27 +50,29 @@ export default function LibrarianAiSearchHistoryPage() {
 
   useEffect(() => {
     if (!accessToken || invalidRange) {
-      setLoading(false);
       return;
     }
     let active = true;
-    setLoading(true);
-    setError('');
     const from = new Date(`${fromDate}T00:00:00`).toISOString();
     const end = new Date(`${toDate}T00:00:00`);
     end.setDate(end.getDate() + 1);
     const to = end.toISOString();
-    void getLibrarianBookSearchHistory(accessToken, { from, to, search, page, pageSize: PAGE_SIZE })
-      .then((result) => {
-        if (!active) return;
-        setItems(result.items);
-        setTotal(result.total);
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : 'Không tải được lịch sử tìm sách.');
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      setLoading(true);
+      setError('');
+      void getLibrarianBookSearchHistory(accessToken, { from, to, search, page, pageSize: PAGE_SIZE })
+        .then((result) => {
+          if (!active) return;
+          setItems(result.items);
+          setTotal(result.total);
+        })
+        .catch((loadError: unknown) => {
+          if (active) setError(loadError instanceof Error ? loadError.message : 'Kh??ng t???i ???????c l???ch s??? t??m s??ch.');
+        })
+        .finally(() => { if (active) setLoading(false); });
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [accessToken, fromDate, toDate, search, page, invalidRange]);
 
   useEffect(() => {

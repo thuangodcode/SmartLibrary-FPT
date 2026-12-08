@@ -43,7 +43,10 @@ public class RagController : ControllerBase
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
 
-        if (userId != Guid.Empty && string.Equals(request.Topic, "books", StringComparison.OrdinalIgnoreCase))
+        var isBookSearch = string.Equals(request.Topic, "books", StringComparison.OrdinalIgnoreCase)
+            || request.ConversationContext?.Contains("sách", StringComparison.OrdinalIgnoreCase) == true
+            || request.ConversationContext?.Contains("book", StringComparison.OrdinalIgnoreCase) == true;
+        if (userId != Guid.Empty && isBookSearch)
         {
             try
             {

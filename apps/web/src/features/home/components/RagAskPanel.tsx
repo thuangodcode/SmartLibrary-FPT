@@ -202,8 +202,11 @@ const RagAskPanel = () => {
     setSelectedTopic(topic);
     setSessionActive(true);
     if (isSuggestedQuestion && firstQuestion.trim().length >= 3) {
-      const id = ++nextIdRef.current;
-      setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      if (topic.id === 'books') void runAsk(firstQuestion, undefined, topic, true);
+      else {
+        const id = ++nextIdRef.current;
+        setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      }
     } else if (firstQuestion.trim().length >= 3) void runAsk(firstQuestion, undefined, topic, true);
     else window.setTimeout(() => questionRef.current?.focus(), 0);
   };
@@ -451,7 +454,10 @@ const RagAskPanel = () => {
                   <span>Câu hỏi gợi ý</span>
                   <div>
                     {questionsForTopic(selectedTopic, suggestions).slice(0, 4).map((item) => (
-                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }])}>{item}</button>
+                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => {
+                        if (selectedTopic.id === 'books') void runAsk(item, undefined, selectedTopic);
+                        else setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }]);
+                      }}>{item}</button>
                     ))}
                     {loadingSuggestions && <small>Đang cập nhật…</small>}
                   </div>
