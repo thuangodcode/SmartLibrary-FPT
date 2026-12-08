@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -17,94 +17,40 @@ import {
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { useHomeCategories } from '../../home/hooks/useHomeData';
-import AiConfirmDialog from '../../ai/components/AiConfirmDialog';
 import { findProvider, formatAiTime } from '../../ai/aiProviders';
 import {
   askRag,
-  getAcquisitionSuggestions,
   getAiSettings,
   getReaderAiSuggestedQuestions,
-  getLibrarianWorkspace,
   markMyAiForLibrary,
   runRagReindex,
-  saveLibrarianAiSettings,
   saveReaderAiSuggestedQuestions,
-  type AiCriterion,
-  type AiLibrarianWorkspace,
   type AiSettingsStatus,
   type RagAskResult,
   type RagReindexJob,
   type RagSource,
 } from '../../ai/aiApi';
 import AiProviderKeyForm from '../../ai/components/AiProviderKeyForm';
+import MarketBookAcquisitionPanel from '../components/MarketBookAcquisitionPanel';
 import '../../admin/pages/AdminAiSettingsPage.css';
 import './LibrarianAiPage.css';
 
-type CriterionFlag = 'useMajor' | 'useCategory' | 'useHistory' | 'useReviews' | 'useGoals';
-
-const SENSITIVE_ERROR = /api[_-]?key|bearer|authorization|token|secret|password|encrypted/i;
-
-function flagsFromStatus(status: AiSettingsStatus | null): Record<CriterionFlag, boolean> {
-  return {
-    useMajor: status?.useMajor !== false,
-    useCategory: status?.useCategory !== false,
-    useHistory: status?.useHistory !== false,
-    useReviews: status?.useReviews !== false,
-    useGoals: status?.useGoals !== false,
-  };
-}
-
-function friendlySaveError(error: unknown): string {
-  const fallback = 'Đã xảy ra lỗi khi cập nhật. Vui lòng thử lại.';
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return 'Mất kết nối mạng. Kiểm tra internet rồi thử lại.';
-  }
-  const message = error instanceof Error ? error.message.trim() : '';
-  if (!message) return fallback;
-  if (/failed to fetch|networkerror|load failed|err_internet|err_connection|network request failed/i.test(message)) {
-    return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.';
-  }
-  if (SENSITIVE_ERROR.test(message) || message.length > 180) return fallback;
-  return message;
-}
-
-const CRITERION_DEFS: Array<{ id: string; flag: CriterionFlag; label: string; hint: string }> = [
-  { id: 'major', flag: 'useMajor', label: 'Chuyên ngành của độc giả', hint: 'Ưu tiên sách đúng ngành học' },
-  { id: 'category', flag: 'useCategory', label: 'Thể loại sách', hint: 'Ưu tiên danh mục đang được mượn' },
-  { id: 'history', flag: 'useHistory', label: 'Lịch sử đọc', hint: 'Dựa trên phiếu mượn thực tế' },
-  { id: 'review', flag: 'useReviews', label: 'Lượt đánh giá và phản hồi', hint: 'Ưu tiên sách được đánh giá tốt' },
-  { id: 'goal', flag: 'useGoals', label: 'Mục tiêu học tập', hint: 'Dựa trên sở thích đọc đã lưu' },
-];
-
 const LibrarianAiPage = () => {
   const accessToken = useAuthStore((state) => state.accessToken);
-  const navigate = useNavigate();
-  const { showToast, dismissToast } = useToast();
+  const { showToast } = useToast();
   const categoriesQuery = useHomeCategories();
   const [status, setStatus] = useState<AiSettingsStatus | null>(null);
-  const [workspace, setWorkspace] = useState<AiLibrarianWorkspace | null>(null);
   const [loadedToken, setLoadedToken] = useState<string | null>(null);
   const loading = Boolean(accessToken) && loadedToken !== accessToken;
   const [error, setError] = useState<string | null>(accessToken ? null : 'Vui lòng đăng nhập thủ thư.');
-  const [saving, setSaving] = useState(false);
-  const [previewing, setPreviewing] = useState(false);
-  const [preview, setPreview] = useState<RagAskResult | null>(null);
-  const [previewCategory, setPreviewCategory] = useState<string>('');
   const [question, setQuestion] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResult, setSearchResult] = useState<RagAskResult | null>(null);
-  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
-  const [flags, setFlags] = useState<Record<CriterionFlag, boolean>>(flagsFromStatus(null));
-  const [justSaved, setJustSaved] = useState(false);
-  const [confirm, setConfirm] = useState<'leave' | null>(null);
   const [libraryBusy, setLibraryBusy] = useState(false);
   const [reindexing, setReindexing] = useState(false);
   const [reindexProgress, setReindexProgress] = useState<RagReindexJob | null>(null);
-  const [leaveTo, setLeaveTo] = useState<string | null>(null);
-  const saveToastId = useRef<string | null>(null);
-  const savingRef = useRef(false);
 
   const connected = Boolean(status?.hasApiKey && status.isEnabled && status.accountEnabled !== false);
   const connectionText = status?.accountEnabled === false
@@ -121,11 +67,7 @@ const LibrarianAiPage = () => {
 
   const applyStatus = (next: AiSettingsStatus) => {
     setStatus(next);
-    setFlags(flagsFromStatus(next));
   };
-
-  const dirty = Boolean(status) && CRITERION_DEFS.some((item) => flags[item.flag] !== flagsFromStatus(status)[item.flag]);
-  const saveHint = dirty ? 'dirty' : justSaved ? 'saved' : null;
 
   useEffect(() => {
     if (!accessToken) return;
@@ -140,29 +82,6 @@ const LibrarianAiPage = () => {
       .finally(() => setLoadedToken(accessToken));
   }, [accessToken]);
 
-  useEffect(() => {
-    if (!accessToken) return;
-    let cancelled = false;
-    void getLibrarianWorkspace(accessToken, 30)
-      .then((next) => {
-        if (cancelled) return;
-        setWorkspace(next);
-        setWorkspaceError(null);
-      })
-      .catch((loadError: unknown) => {
-        if (cancelled) return;
-        setWorkspace(null);
-        setWorkspaceError(loadError instanceof Error ? loadError.message : 'Không tải được dữ liệu nghiệp vụ.');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken]);
-
-  const notifySave = (toast: Parameters<typeof showToast>[0]) => {
-    if (saveToastId.current) dismissToast(saveToastId.current);
-    saveToastId.current = showToast(toast);
-  };
 
   const markLibrary = async () => {
     if (!accessToken) return;
@@ -210,65 +129,6 @@ const LibrarianAiPage = () => {
     }
   };
 
-  const saveSettings = async () => {
-    if (!accessToken || savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      applyStatus(await saveLibrarianAiSettings(accessToken, {
-        librarianAiEnabled: Boolean(status?.librarianAiEnabled),
-        ...flags,
-      }));
-      setJustSaved(true);
-      setConfirm(null);
-      notifySave({
-        type: 'success',
-        title: 'Đã lưu thiết lập AI',
-        message: 'Các thay đổi của bạn đã được cập nhật thành công.',
-        duration: 3500,
-      });
-    } catch (saveError) {
-      notifySave({
-        type: 'error',
-        title: 'Không thể lưu thiết lập',
-        message: friendlySaveError(saveError),
-        duration: 8000,
-        action: {
-          label: 'Thử lại',
-          onClick: () => { void saveSettings(); },
-        },
-      });
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  };
-
-  const previewSuggestions = async () => {
-    if (!accessToken) return;
-    if (!status?.isEnabled || !status.librarianAiEnabled) {
-      showToast({
-        type: 'error',
-        title: 'Chưa bật gợi ý',
-        message: 'Admin cần bật hệ thống AI và gợi ý nhập sách trước khi xem thử.',
-      });
-      return;
-    }
-    setPreviewing(true);
-    try {
-      setPreview(await getAcquisitionSuggestions(accessToken, previewCategory));
-    } catch (previewError) {
-      setPreview(null);
-      showToast({
-        type: 'error',
-        title: 'Không xem thử được',
-        message: previewError instanceof Error ? previewError.message : 'Lỗi không xác định.',
-      });
-    } finally {
-      setPreviewing(false);
-    }
-  };
-
   const runSearch = async (event: FormEvent) => {
     event.preventDefault();
     if (!accessToken) return;
@@ -296,60 +156,10 @@ const LibrarianAiPage = () => {
     }
   };
 
-  const criteria = useMemo(() => {
-    const counts = new Map((workspace?.criteria ?? []).map((item: AiCriterion) => [item.id, item]));
-    return CRITERION_DEFS.map((item) => {
-      const live = counts.get(item.id);
-      return {
-        ...item,
-        count: live?.count ?? 0,
-        detail: live?.detail || item.hint,
-        hasData: Boolean(live?.hasData),
-        enabled: flags[item.flag],
-      };
-    });
-  }, [workspace, flags]);
-
   const bookHits = (searchResult?.sources ?? []).filter((item) => item.sourceType === 'book');
-
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    const onDocumentClick = (event: globalThis.MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-        return;
-      }
-      const anchor = (event.target as HTMLElement | null)?.closest('a[href]') as HTMLAnchorElement | null;
-      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return;
-      const url = new URL(anchor.href, window.location.href);
-      if (url.origin !== window.location.origin) return;
-      if (`${url.pathname}${url.search}` === `${window.location.pathname}${window.location.search}`) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setLeaveTo(`${url.pathname}${url.search}${url.hash}`);
-      setConfirm('leave');
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    document.addEventListener('click', onDocumentClick, true);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      document.removeEventListener('click', onDocumentClick, true);
-    };
-  }, [dirty]);
 
   return (
     <section className="ai-biz">
-      <nav className="ai-biz-crumb" aria-label="Đường dẫn">
-        <Link to="/librarian">Trang chủ</Link>
-        <span>/</span>
-        <span>Cấu hình AI</span>
-        <span>/</span>
-        <strong>Thiết lập nghiệp vụ AI</strong>
-      </nav>
-
       <header className="ai-biz-head">
         <div>
           <div className="lib-cat-eyebrow">
@@ -448,140 +258,7 @@ const LibrarianAiPage = () => {
               )}
             </div>
 
-            <section className="ai-biz-card ai-biz-suggestions">
-              <h2><Sparkles size={16} /> Gợi ý sách phục vụ bạn đọc</h2>
-              <p>Chỉnh tiêu chí rồi lưu. Dịch vụ do Admin bật. Tiêu chí này dùng cho gợi ý nhập sách và gợi ý độc giả.</p>
-              <div className="ai-switch-row">
-                <span>
-                  <strong>Gợi ý nhập sách AI</strong>
-                  <small>
-                    {status?.librarianAiEnabled
-                      ? 'Admin đã bật dịch vụ này. Thủ thư chỉ chỉnh tiêu chí bên dưới.'
-                      : 'Admin đang tắt dịch vụ này. Liên hệ Admin để bật.'}
-                  </small>
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  className={`ai-switch${status?.librarianAiEnabled ? ' is-on' : ''}`}
-                  aria-checked={Boolean(status?.librarianAiEnabled)}
-                  disabled
-                  aria-label="Trạng thái gợi ý nhập sách AI do Admin quản lý"
-                >
-                  <span />
-                </button>
-              </div>
-
-              <div className="ai-biz-criteria">
-                <div className="ai-biz-criteria-head">
-                  <h3>Tiêu chí gợi ý</h3>
-                  {saveHint === 'dirty' && <span className="ai-biz-save-state is-dirty">Chưa lưu thay đổi</span>}
-                  {saveHint === 'saved' && (
-                    <span className="ai-biz-save-state is-saved"><CheckCircle2 size={13} /> Đã lưu</span>
-                  )}
-                </div>
-                <ul>
-                  {criteria.map((item) => (
-                    <li key={item.id}>
-                      <span>
-                        <strong>{item.label}</strong>
-                        <small>
-                          {workspaceError
-                            ? item.hint
-                            : item.hasData
-                              ? item.detail
-                              : 'Chưa có dữ liệu trong thư viện'}
-                        </small>
-                      </span>
-                      <div className="ai-biz-criterion-side">
-                        <em className={item.hasData ? 'is-ready' : ''}>
-                          {workspaceError ? 'Chưa tải số liệu' : item.hasData ? `Đã nối · ${item.count}` : 'Chưa có dữ liệu'}
-                        </em>
-                        <button
-                          type="button"
-                          role="switch"
-                          className={`ai-switch${item.enabled ? ' is-on' : ''}`}
-                          aria-checked={item.enabled}
-                          disabled={saving}
-                          onClick={() => {
-                            setJustSaved(false);
-                            setFlags((current) => ({ ...current, [item.flag]: !current[item.flag] }));
-                          }}
-                          aria-label={`Bật ${item.label}`}
-                        >
-                          <span />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {workspace && workspace.topBorrowed.length > 0 && (
-                <div className="ai-biz-result">
-                  <h3>Sách đang được mượn nhiều</h3>
-                  <ul>
-                    {workspace.topBorrowed.map((book) => (
-                      <li key={book.id}>
-                        {book.title}
-                        {book.borrowCount ? ` · ${book.borrowCount} lượt mượn` : ''}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="ai-biz-preview-filter" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginTop: '1rem', flexWrap: 'wrap' }}>
-                <label htmlFor="preview-category-input" style={{ fontWeight: 500, fontSize: '0.875rem' }}>
-                  Danh mục sách muốn xem nổi bật:
-                </label>
-                <input
-                  id="preview-category-input"
-                  list="library-category-datalist"
-                  value={previewCategory}
-                  onChange={(e) => setPreviewCategory(e.target.value)}
-                  placeholder="Nhập hoặc chọn danh mục (để trống: tất cả danh mục)"
-                  style={{ minWidth: 280, padding: '0.45rem 0.75rem', borderRadius: 6, border: '1px solid #d1d5db', fontSize: '0.875rem' }}
-                />
-                <datalist id="library-category-datalist">
-                  {(categoriesQuery.data ?? []).map((cat) => (
-                    <option key={cat.id} value={cat.name} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div className="ai-biz-actions">
-                <button
-                  type="button"
-                  className="ai-btn ai-btn--primary"
-                  disabled={saving}
-                  aria-busy={saving}
-                  onClick={() => void saveSettings()}
-                >
-                  {saving ? <LoaderCircle className="ai-spin" size={14} /> : <Save size={14} />}
-                  {saving ? 'Đang lưu...' : 'Lưu thiết lập'}
-                </button>
-                <button type="button" className="ai-btn" disabled={previewing} onClick={() => void previewSuggestions()}>
-                  {previewing ? 'Đang phân tích…' : 'Xem thử kết quả gợi ý'}
-                </button>
-              </div>
-              {preview && (
-                <div className="ai-biz-preview">
-                  <div className="ai-biz-preview-head">
-                    <div>
-                      <span className="ai-biz-preview-eyebrow"><Sparkles size={13} /> GỢI Ý TỪ DỮ LIỆU THƯ VIỆN</span>
-                      <h3>Kết quả phân tích</h3>
-                      <p>{preview.answer}</p>
-                    </div>
-                    <div className="ai-biz-preview-count">
-                      <strong>{preview.sources.filter((source) => source.sourceType === 'book').length}</strong>
-                      <span>đầu sách</span>
-                    </div>
-                  </div>
-                  <BookSourceList sources={preview.sources} empty="Không có sách thật khớp tiêu chí hiện tại." />
-                </div>
-              )}
-            </section>
+            {accessToken && status && <MarketBookAcquisitionPanel accessToken={accessToken} status={status} />}
 
             <section className="ai-biz-card ai-biz-search-panel">
               <h2><Search size={16} /> Tìm kiếm ngữ nghĩa</h2>
@@ -635,25 +312,6 @@ const LibrarianAiPage = () => {
         </>
       )}
 
-      {confirm === 'leave' && (
-        <AiConfirmDialog
-          title="Rời trang khi chưa lưu?"
-          message="Bạn có thay đổi tiêu chí chưa lưu. Rời trang sẽ mất các thay đổi này."
-          confirmLabel="Rời trang"
-          tone="primary"
-          onCancel={() => {
-            setConfirm(null);
-            setLeaveTo(null);
-          }}
-          onConfirm={() => {
-            const target = leaveTo;
-            setConfirm(null);
-            setLeaveTo(null);
-            setJustSaved(false);
-            if (target) navigate(target);
-          }}
-        />
-      )}
     </section>
   );
 };

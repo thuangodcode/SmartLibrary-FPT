@@ -10,6 +10,7 @@ using SmartLibrary.Application.Features.Reports;
 using SmartLibrary.Application.Features.Users;
 using SmartLibrary.Application.Features.Ai;
 using SmartLibrary.Application.Features.Rag;
+using SmartLibrary.Application.Features.MarketResearch;
 using SmartLibrary.Application.Interfaces;
 using SmartLibrary.Infrastructure.Persistence;
 using SmartLibrary.Infrastructure.Persistence.Repositories;
@@ -49,6 +50,9 @@ public static class DependencyInjection
         services.AddScoped<IAiSettingsRepository, AiSettingsRepository>();
         services.AddScoped<IAiWorkspaceRepository, AiWorkspaceRepository>();
         services.AddScoped<IRagDocumentRepository, RagDocumentRepository>();
+        services.AddScoped<IMarketBookAnalysisRepository, MarketBookAnalysisRepository>();
+        services.AddScoped<MarketBookDiscoveryService>();
+        services.AddScoped<MarketBookAnalysisService>();
         services.AddScoped<IRagIndexer, RagIndexer>();
         services.AddHostedService<RagWarmupHostedService>();
         services.AddSingleton<RagReindexJobService>();

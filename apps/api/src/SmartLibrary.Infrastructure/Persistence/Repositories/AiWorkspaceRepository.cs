@@ -65,6 +65,34 @@ public class AiWorkspaceRepository : IAiWorkspaceRepository
             .Take(8)
             .ToListAsync(ct);
 
+        var topBorrowedIds = topBorrowed.Select(book => book.Id).ToList();
+        if (topBorrowedIds.Count > 0)
+        {
+            var bookFacts = await _db.Books.AsNoTracking()
+                .Where(book => topBorrowedIds.Contains(book.Id) && !book.IsDeleted)
+                .Select(book => new
+                {
+                    book.Id,
+                    book.AvailableCopies,
+                    book.TotalCopies,
+                    book.AverageRating,
+                    ReviewCount = _db.Reviews.Count(review => review.BookId == book.Id && !review.IsDeleted),
+                    Categories = book.Categories.Select(category => category.Name).ToList()
+                })
+                .ToListAsync(ct);
+            var factsById = bookFacts.ToDictionary(book => book.Id);
+            foreach (var suggestion in topBorrowed)
+            {
+                if (!factsById.TryGetValue(suggestion.Id, out var facts))
+                    continue;
+                suggestion.AvailableCopies = facts.AvailableCopies;
+                suggestion.TotalCopies = facts.TotalCopies;
+                suggestion.AverageRating = facts.AverageRating;
+                suggestion.ReviewCount = facts.ReviewCount;
+                suggestion.Categories = facts.Categories;
+            }
+        }
+
         var overdueRisks = await (
             from loan in _db.BorrowRecords.AsNoTracking()
             join copy in _db.BookCopies.AsNoTracking() on loan.BookCopyId equals copy.Id

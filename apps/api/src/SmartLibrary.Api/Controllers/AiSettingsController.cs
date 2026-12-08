@@ -7,6 +7,7 @@ using SmartLibrary.Application.Features.Ai;
 using SmartLibrary.Application.Features.Ai.DTOs;
 using SmartLibrary.Application.Features.Rag;
 using SmartLibrary.Application.Features.Rag.DTOs;
+using SmartLibrary.Application.Features.MarketResearch;
 
 namespace SmartLibrary.Api.Controllers;
 
@@ -19,17 +20,20 @@ public class AiSettingsController : ControllerBase
     private readonly RagService _rag;
     private readonly IRagReindexJobQueue _reindexJobs;
     private readonly AiInsightsService _insights;
+    private readonly MarketBookAnalysisService _marketBooks;
 
     public AiSettingsController(
         AiSettingsService settings,
         RagService rag,
         IRagReindexJobQueue reindexJobs,
-        AiInsightsService insights)
+        AiInsightsService insights,
+        MarketBookAnalysisService marketBooks)
     {
         _settings = settings;
         _rag = rag;
         _reindexJobs = reindexJobs;
         _insights = insights;
+        _marketBooks = marketBooks;
     }
 
     [HttpGet("settings")]
@@ -165,14 +169,36 @@ public class AiSettingsController : ControllerBase
     }
 
     [HttpPost("acquisition-suggestions")]
-    public async Task<IActionResult> AcquisitionSuggestions([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] AcquisitionSuggestionsRequest? request, CancellationToken ct)
+    public async Task<IActionResult> AcquisitionSuggestions([FromBody] MarketBookAnalysisRequest request, CancellationToken ct)
     {
-        TryGetCurrentUserId(out var actorId);
-        var result = await _rag.SuggestAcquisitionsAsync(CurrentRole(), actorId, request?.Category, ct);
+        if (!TryGetCurrentUserId(out var actorId))
+            return Unauthorized(ApiResponse<object>.Fail("Không xác định được tài khoản."));
+
+        var result = await _marketBooks.AnalyzeAsync(request, CurrentRole(), actorId, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
 
-        return Ok(ApiResponse<RagAskResultDto>.Ok(result.Data!));
+        return Ok(ApiResponse<MarketBookAnalysisResult>.Ok(result.Data!));
+    }
+
+    [HttpPost("acquisition-suggestions/collect")]
+    public async Task<IActionResult> CollectAcquisitionSuggestions([FromBody] MarketBookAnalysisRequest request, CancellationToken ct)
+    {
+        if (!TryGetCurrentUserId(out var actorId))
+            return Unauthorized(ApiResponse<object>.Fail("Không xác định được tài khoản."));
+
+        var result = await _marketBooks.CollectAndAnalyzeAsync(request.Category ?? string.Empty, CurrentRole(), actorId, ct);
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<object>.Fail(result.Error!));
+
+        return Ok(ApiResponse<MarketBookAnalysisResult>.Ok(result.Data!));
+    }
+
+    [HttpGet("acquisition-suggestions/history")]
+    public async Task<IActionResult> AcquisitionSuggestionHistory(CancellationToken ct, [FromQuery] int limit = 20)
+    {
+        var result = await _marketBooks.GetHistoryAsync(CurrentRole(), limit, ct);
+        return Ok(ApiResponse<IReadOnlyList<MarketBookAnalysisHistoryItem>>.Ok(result));
     }
 
     [HttpGet("librarian-workspace")]

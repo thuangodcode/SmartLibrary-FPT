@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft,
   BookOpen,
   Search,
   BookMarked,
@@ -23,6 +22,7 @@ import { parseApiResponse } from '../../../lib/api';
 import { matchesSearchText } from '../../../lib/searchText';
 import type { CategoryItem } from './LibrarianCategoriesPage';
 import './LibrarianCategoryBooksPage.css';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5278';
 export interface BookItem {
@@ -558,14 +558,7 @@ const LibrarianCategoryBooksPage: React.FC = () => {
     <div className="lib-cat-books-page">
       {/* Top Nav & Breadcrumb */}
       <div className="lib-cat-books-nav">
-        <button
-          type="button"
-          className="lib-cat-books-btn-back"
-          onClick={() => navigate('/librarian/books')}
-        >
-          <ArrowLeft size={16} />
-          <span>Tất cả danh mục sách</span>
-        </button>
+        <LibrarianBackButton label="Tất cả danh mục sách" to="/librarian/books" />
 
         <div className="lib-cat-books-breadcrumb">
           <span>Thủ thư</span>
@@ -961,11 +954,11 @@ const LibrarianCategoryBooksPage: React.FC = () => {
 
       {isAddBookRoute && (
         <div className="lib-cat-add-book-page">
+          <LibrarianBackButton label="Quay lại" onClick={() => navigate(`/librarian/books/categories/${categoryId}`)} />
           <section className="lib-cat-add-book-card add-book-modal">
             <div className="lib-cat-modal-header">
               <div className="lib-cat-modal-title-row">
                 <div className="lib-cat-modal-badge orange"><BookOpen size={14} /><span>CHỌN ĐẦU SÁCH CÓ SẴN</span></div>
-                <button type="button" className="lib-cat-add-back" onClick={() => navigate(`/librarian/books/categories/${categoryId}`)}><ArrowLeft size={16} /> Quay lại</button>
               </div>
               <h3>Thêm đầu sách vào danh mục “{category?.name}”</h3>
               <p className="lib-cat-modal-subtitle">Chọn một đầu sách đã có trong thư viện. Muốn tạo đầu sách mới và nhập bản sao vào kho, hãy dùng chức năng Nhập sách tại Quản lý kho.</p>

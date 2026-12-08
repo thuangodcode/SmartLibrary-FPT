@@ -1,7 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft,
   UploadCloud,
   CheckCircle2,
   AlertCircle,
@@ -13,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import './LibrarianCreateCategoryPage.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5278';
@@ -170,17 +170,8 @@ const LibrarianCreateCategoryPage: React.FC = () => {
 
   return (
     <div className="lib-create-cat-page">
-      {/* Top Breadcrumb & Back */}
       <div className="lib-create-cat-nav">
-        <button
-          type="button"
-          className="lib-create-cat-btn-back"
-          onClick={() => navigate('/librarian/books')}
-        >
-          <ArrowLeft size={16} />
-          <span>Quay lại danh mục sách</span>
-        </button>
-
+        <LibrarianBackButton label="Quay lại danh mục sách" onClick={() => navigate('/librarian/books')} />
         <div className="lib-create-cat-breadcrumb">
           <span>Thủ thư</span>
           <span>/</span>

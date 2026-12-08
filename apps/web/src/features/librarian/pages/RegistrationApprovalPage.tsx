@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   Calendar,
   Check,
   Clock,
@@ -28,6 +27,7 @@ import { parseApiResponse } from '../../../lib/api';
 import TablePagination from '../../../components/ui/TablePagination';
 import { paginateItems } from '../../../lib/paginateItems';
 import { matchesSearchText } from '../../../lib/searchText';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import { API_BASE_URL } from '../../../config';
 import './RegistrationApprovalPage.css';
 
@@ -551,12 +551,7 @@ export const RegistrationApprovalPage: React.FC = () => {
       {/* ─── Mode: DETAIL VIEW (Inspect full candidate details) ─── */}
       {viewMode === 'detail' && selected && (
         <div className="reg-detail-view">
-          {/* Top navigation */}
-          <div className="reg-back-bar">
-            <button type="button" className="reg-back-button" onClick={backToList}>
-              <ArrowLeft size={16} /> Quay lại danh sách đơn
-            </button>
-          </div>
+          <LibrarianBackButton label="Quay lại danh sách đơn" onClick={backToList} />
 
           <article className="reg-detail-card">
             {/* Candidate Header Banner */}

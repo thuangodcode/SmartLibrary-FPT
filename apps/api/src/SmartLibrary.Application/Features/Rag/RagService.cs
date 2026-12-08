@@ -153,78 +153,6 @@ public class RagService
             : Result<bool>.Failure("Chỉ Admin hoặc thủ thư đang dùng cho thư viện được đồng bộ RAG.");
     }
 
-    public async Task<Result<RagAskResultDto>> SuggestAcquisitionsAsync(
-        string role,
-        Guid? userId = null,
-        string? category = null,
-        CancellationToken ct = default)
-    {
-        if (!AiSettingsService.IsStaff(role))
-            return Result<RagAskResultDto>.Failure("Chỉ Thủ thư hoặc Admin xem gợi ý nhập sách.");
-
-        var settings = await _settings.GetEntityAsync(ct);
-        if (!settings.LibrarianAiEnabled)
-            return Result<RagAskResultDto>.Failure("Gợi ý nhập sách AI đang tắt.");
-
-        var trimmedCat = category?.Trim();
-        if (!string.IsNullOrWhiteSpace(trimmedCat))
-        {
-            var credential = await _settings.ResolveForAskAsync(role, userId, ct);
-            if (!credential.IsSuccess)
-                return Result<RagAskResultDto>.Failure(credential.Error ?? "Chưa cấu hình nhà cung cấp AI.");
-
-            var catalogHits = await _documents.SearchCatalogAsync(trimmedCat, 50, ct);
-            var hitsToUse = catalogHits
-                .Where(h => h.Categories.Any(c => c.Equals(trimmedCat, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            if (hitsToUse.Count == 0)
-            {
-                return Ok($"Thư viện hiện chưa có đầu sách nào thuộc danh mục \"{trimmedCat}\". Thủ thư có thể lập kế hoạch bổ sung các đầu sách mới cho danh mục này.", []);
-            }
-
-            var prompt = $"""
-            Dựa trên danh mục "{trimmedCat}" và các đầu sách hiện có thuộc danh mục này trong thư viện, hãy gợi ý và phân tích các quyển sách nổi bật nhất thuộc danh mục "{trimmedCat}".
-            Ưu tiên các tiêu chí: {await BuildAcquisitionHintAsync(settings, ct)}
-            Nêu rõ lý do và điểm nổi bật cho từng cuốn thuộc danh mục "{trimmedCat}". Không bịa ISBN.
-            """;
-
-            var listing = ExplainLocallyForCategory(trimmedCat, hitsToUse);
-            var answer = await ExplainWithAiAsync(credential.Data!, prompt, null, hitsToUse, listing, ct);
-            return Ok(string.IsNullOrWhiteSpace(answer) ? listing : answer.Trim(), hitsToUse.Select(MapSource).ToList());
-        }
-
-        var genericPrompt = $"""
-        Dựa trên sách và chính sách hiện có, hãy gợi ý các đầu sách thư viện đại học FPT HCMC nên bổ sung.
-        Ưu tiên các tiêu chí thủ thư đã bật: {await BuildAcquisitionHintAsync(settings, ct)}
-        Nêu lý do ngắn cho từng gợi ý. Không bịa ISBN.
-        """;
-
-        return await AskAsync(
-            genericPrompt,
-            role,
-            userId,
-            ct);
-    }
-
-    private static string ExplainLocallyForCategory(string categoryName, IReadOnlyList<RagSearchHit> books)
-    {
-        var availableBooks = books.Count(book => book.AvailableCopies > 0);
-        var availableCopies = books.Sum(book => Math.Max(0, book.AvailableCopies));
-        var builder = new StringBuilder();
-        builder.Append($"Tìm thấy {books.Count} đầu sách nổi bật thuộc danh mục \"{categoryName}\". ");
-        builder.Append($"Có {availableBooks} đầu sách còn bản có thể mượn, tổng cộng {availableCopies} bản. ");
-        builder.Append("Các đầu sách tiêu biểu: ");
-        foreach (var book in books.Take(5))
-        {
-            builder.Append(book.Title);
-            if (!string.IsNullOrWhiteSpace(book.Author))
-                builder.Append(" · ").Append(book.Author);
-            builder.Append(". ");
-        }
-        return builder.ToString().Trim();
-    }
-
     private async Task<(IReadOnlyList<RagSearchHit> Hits, bool Exact)> RetrieveAsync(
         AiRuntimeCredential cred,
         string query,
@@ -358,13 +286,14 @@ public class RagService
         string? conversationContext,
         IReadOnlyList<RagSearchHit> hits,
         string listing,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool? forcePolicyQuestion = null)
     {
         try
         {
             using var generateCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             generateCts.CancelAfter(TimeSpan.FromSeconds(6));
-            var policyQuestion = SearchTopicGuard.IsPolicyQuestion(query);
+            var policyQuestion = forcePolicyQuestion ?? SearchTopicGuard.IsPolicyQuestion(query);
             var context = BuildContext(hits, conversationContext);
             var prompt = $"""
                 Bạn là trợ lý thư viện SmartLibrary của FPT University TP. Hồ Chí Minh.
@@ -389,37 +318,6 @@ public class RagService
         {
             await NotifyCredentialAsync(cred.OwnerUserId, ex.Message, ct);
             return listing;
-        }
-    }
-
-    private async Task<string> BuildAcquisitionHintAsync(AiSetting settings, CancellationToken ct)
-    {
-        var flags = AiSettingsService.ReadCriteria(settings);
-        try
-        {
-            var signals = await _workspace.GetSignalsAsync(30, ct);
-            var parts = new List<string>();
-            if (flags.UseMajor && signals.MajorCount > 0)
-                parts.Add($"chuyên ngành {string.Join(", ", signals.MajorSamples)}");
-            if (flags.UseCategory && signals.CategoryCount > 0)
-                parts.Add($"thể loại {string.Join(", ", signals.CategorySamples)}");
-            if (flags.UseHistory && signals.BorrowCount > 0)
-                parts.Add($"lịch sử mượn ({signals.BorrowCount} lượt)");
-            if (flags.UseReviews && signals.ReviewCount > 0)
-                parts.Add($"đánh giá bạn đọc ({signals.ReviewCount} lượt)");
-            if (flags.UseGoals && signals.PreferenceCount > 0)
-                parts.Add($"sở thích đọc đã lưu ({signals.PreferenceCount} hồ sơ)");
-            if (parts.Count == 0)
-                return "Không có tiêu chí nào được bật.";
-
-            var popular = signals.TopBorrowed.Count == 0
-                ? string.Empty
-                : " Sách đang được mượn nhiều: " + string.Join(", ", signals.TopBorrowed.Select(item => item.Title));
-            return string.Join("; ", parts) + "." + popular;
-        }
-        catch (Exception)
-        {
-            return "Chưa đọc được thống kê lưu thông, chỉ dùng kho RAG.";
         }
     }
 

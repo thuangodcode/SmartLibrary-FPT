@@ -1,0 +1,62 @@
+.market-acquisition { grid-column: 1 / -1; }
+.market-acquisition-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:14px; }
+.market-acquisition-heading h2 { display:flex; align-items:center; gap:8px; margin:0; color:#19273c; font-size:18px; }
+.market-acquisition-heading h2 svg { color:#d95f27; }
+.market-acquisition-heading p { margin:6px 0 0; color:#77849a; font-size:13px; }
+.market-acquisition-date { flex:0 0 auto; color:#77849a; font-size:11px; }
+.market-acquisition-integrations { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
+.market-source-status { display:grid; gap:5px; padding:11px 12px; border:1px solid #e4eaf2; border-radius:10px; background:#fbfcfe; }
+.market-source-status strong { color:#25334a; font-size:12px; }
+.market-source-status span { color:#a16018; font-size:11px; font-weight:650; }
+.market-source-status span.is-imported { color:#157347; }
+.market-source-status small { color:#7b8799; font-size:10px; }
+.market-source-status small.is-error { color:#b42318; }
+.market-acquisition-notice { margin:12px 0; padding:10px 12px; border:1px solid #f2dfc1; border-radius:9px; background:#fffaf2; color:#7a5a29; font-size:11px; line-height:1.55; }
+.market-acquisition-import { display:grid; grid-template-columns:minmax(220px,1fr) auto; align-items:end; gap:12px; padding:13px; border:1px solid #e7ebf2; border-radius:11px; background:#fbfcfe; }
+.market-acquisition-import label { display:grid; gap:6px; color:#4b5c73; font-size:11px; font-weight:650; }
+.market-acquisition-import select,.market-file-picker input { width:100%; min-height:38px; padding:7px 10px; border:1px solid #dbe3ee; border-radius:8px; background:white; color:#25334a; font:inherit; font-size:12px; }
+.market-file-picker input { padding:5px; }
+.market-file-picker small { color:#71819a; font-size:10px; font-weight:400; }
+.market-acquisition-actions { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.market-acquisition-actions .ai-btn { white-space:nowrap; }
+.market-csv-fallback { position:relative; color:#596981; font-size:11px; }
+.market-csv-fallback summary { display:flex; align-items:center; gap:6px; min-height:36px; padding:0 10px; border:1px solid #dfe6f0; border-radius:8px; background:#fff; cursor:pointer; list-style:none; }
+.market-csv-fallback summary::-webkit-details-marker { display:none; }
+.market-csv-fallback[open] { grid-column:1/-1; }
+.market-csv-fallback-content { display:flex; align-items:end; flex-wrap:wrap; gap:9px; padding:12px; margin-top:8px; border:1px solid #e4eaf2; border-radius:9px; background:#fff; }
+.market-csv-fallback-content label { display:grid; gap:5px; color:#4b5c73; font-size:11px; font-weight:650; }
+.market-csv-fallback-content select { min-height:34px; padding:5px 8px; border:1px solid #dbe3ee; border-radius:7px; background:#fff; color:#25334a; font:inherit; }
+.market-acquisition-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; margin:14px 0; }
+.market-acquisition-stats div { display:grid; gap:3px; padding:11px 13px; border:1px solid #e4eaf2; border-radius:10px; background:#fff; }
+.market-acquisition-stats strong { color:#24344d; font-size:19px; }
+.market-acquisition-stats span { color:#77849a; font-size:10px; }
+.market-acquisition-summary { padding:11px 13px; border-left:3px solid #df6a2d; background:#fff8f3; color:#53647d; font-size:12px; line-height:1.55; }
+.market-acquisition-scoring { margin:8px 0 12px; color:#738198; font-size:11px; line-height:1.5; }
+.market-acquisition-filters { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.market-acquisition-filters label { display:flex; align-items:center; gap:7px; flex:1 1 260px; min-height:37px; padding:0 10px; border:1px solid #dfe6f0; border-radius:8px; color:#77849a; }
+.market-acquisition-filters input { width:100%; border:0; outline:0; color:#25334a; font:inherit; font-size:12px; }
+.market-acquisition-filters select { min-height:37px; padding:0 10px; border:1px solid #dfe6f0; border-radius:8px; background:white; color:#425875; font:inherit; font-size:11px; }
+.market-acquisition-results { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
+.market-book-card { display:grid; grid-template-columns:112px minmax(0,1fr); overflow:hidden; border:1px solid #e4eaf2; border-radius:11px; background:#fff; }
+.market-book-cover { position:relative; display:grid; min-height:170px; place-items:center; padding:10px; background:#f6f7f9; color:#8290a5; text-align:center; font-size:10px; }
+.market-book-cover img { max-width:100%; max-height:150px; object-fit:contain; border-radius:4px; box-shadow:0 3px 10px #182b431a; }
+.market-book-cover span { position:absolute; top:8px; left:8px; padding:4px 6px; border-radius:12px; background:#fff3e8; color:#bd511c; font-size:9px; font-weight:750; }
+.market-book-body { min-width:0; padding:11px 12px; }
+.market-book-badges { display:flex; justify-content:space-between; gap:6px; color:#64748b; font-size:9px; }
+.market-book-badges strong { color:#bc571e; }
+.market-book-body h3 { margin:7px 0 4px; color:#21324a; font-size:13px; }
+.market-book-body > p { margin:4px 0; color:#71819a; font-size:10px; }
+.market-book-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 10px; margin:9px 0; color:#738198; font-size:10px; }
+.market-book-metrics b { color:#35455d; font-weight:700; }
+.market-book-body .market-book-reason { color:#52647c; font-size:10px; line-height:1.45; }
+.market-book-source-links { display:flex; flex-wrap:wrap; gap:5px; }
+.market-book-source-links a,.market-book-card-actions a { display:inline-flex; align-items:center; gap:4px; color:#b84e1e; font-size:10px; font-weight:650; text-decoration:none; }
+.market-book-source-links a { padding:4px 6px; border:1px solid #f0dfd5; border-radius:6px; }
+.market-book-card-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:9px; }
+.market-book-card-actions .ai-btn { min-height:30px; padding:4px 8px; font-size:10px; }
+.market-book-card-actions .ai-btn.is-saved { border-color:#a9d9bd; background:#eef9f2; color:#19744b; }
+.market-history { display:grid; gap:6px; margin-top:15px; padding-top:12px; border-top:1px solid #edf0f5; color:#71819a; font-size:10px; }
+.market-history strong { color:#34445c; font-size:11px; }
+@media(max-width:1050px) { .market-acquisition-integrations { grid-template-columns:repeat(2,minmax(0,1fr)); } .market-acquisition-import { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:700px) { .market-acquisition-results { grid-template-columns:minmax(0,1fr); } .market-acquisition-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } .market-book-card { grid-template-columns:85px minmax(0,1fr); } .market-acquisition-heading { flex-direction:column; } }
+@media(max-width:440px) { .market-acquisition-integrations,.market-acquisition-import { grid-template-columns:minmax(0,1fr); } .market-acquisition-actions { flex-wrap:wrap; } .market-book-metrics { grid-template-columns:minmax(0,1fr); } }

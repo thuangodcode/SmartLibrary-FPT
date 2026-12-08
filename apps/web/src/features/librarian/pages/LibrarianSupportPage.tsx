@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { HubConnection, HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -20,6 +19,7 @@ import {
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import './LibrarianSupportPage.css';
 
 interface ApiEnvelope<T> {
@@ -541,14 +541,8 @@ const LibrarianSupportPage: React.FC<{ view: SupportView }> = ({ view }) => {
 
   const renderDedicatedComplaintView = (complaint: Complaint) => (
     <section className="lib-support-dedicated-page" aria-label="Chi tiết đơn hỗ trợ">
+      <LibrarianBackButton label="Quay lại danh sách đơn" onClick={() => setSelectedComplaintId('')} />
       <div className="lib-support-dedicated-header">
-        <button
-          type="button"
-          className="lib-support-back-btn"
-          onClick={() => setSelectedComplaintId('')}
-        >
-          <ArrowLeft size={16} /> Quay lại danh sách đơn
-        </button>
         <div className="lib-support-dedicated-header-tags">
           <span className="lib-support-card-type">{complaint.requestType}</span>
           <span className={`librarian-support-status librarian-support-status--${complaint.status.toLowerCase()}`}>

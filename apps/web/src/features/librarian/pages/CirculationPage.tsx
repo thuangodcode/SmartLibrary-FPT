@@ -3,7 +3,6 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
-  ArrowLeft,
   BookOpen,
   Bookmark,
   BellRing,
@@ -25,6 +24,7 @@ import TablePagination from '../../../components/ui/TablePagination';
 import { paginateItems } from '../../../lib/paginateItems';
 import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
 import {
   STATUS_LABELS,
@@ -1256,6 +1256,7 @@ export function DirectCheckoutPage() {
 
   return (
     <section className="circ-page circ-page--direct-checkout">
+      <LibrarianBackButton label="Quay lại danh sách" to="/librarian/circulation/loans" />
       <nav className="circ-crumb" aria-label="Breadcrumb">
         <Link to="/librarian/circulation/loans">Mượn sách</Link>
         <span>/</span>
@@ -1266,7 +1267,6 @@ export function DirectCheckoutPage() {
           <h1>Mượn sách tại quầy</h1>
           <p>Lập phiếu mượn trực tiếp sau khi xác minh độc giả và bản sao sách.</p>
         </div>
-        <Link className="circ-btn" to="/librarian/circulation/loans">Quay lại danh sách</Link>
       </header>
       {message && (
         <div className="circ-banner is-ok">
@@ -2219,13 +2219,14 @@ export function CirculationIncidentDetailPage() {
   const conditionSelect = <label className="circ-field">Tình trạng sau kiểm tra<select disabled={busy} value={restoreCondition} onChange={event => setRestoreCondition(event.target.value)}><option value="Good">Tốt</option><option value="Fair">Cũ, còn sử dụng được</option><option value="LightDamaged">Hư nhẹ, còn sử dụng được</option></select></label>;
 
   if (loading) return <section className="circ-page"><p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải hồ sơ...</p></section>;
-  if (!item) return <section className="circ-page"><div className="circ-card"><p className="circ-error">{error || 'Không tìm thấy hồ sơ sự cố.'}</p><Link className="circ-btn" to={tabPath('overdue')}>Quay lại danh sách</Link></div></section>;
+  if (!item) return <section className="circ-page"><LibrarianBackButton label="Quay lại danh sách" to={tabPath('overdue')} /><div className="circ-card"><p className="circ-error">{error || 'Không tìm thấy hồ sơ sự cố.'}</p></div></section>;
 
   const pending = item.status === 'PendingReview';
   const factor = policyIncidentFactor(stats, severity);
   const amount = policyIncidentFee(stats, severity, item.bookPrice);
   return (
     <section className="circ-page circ-page--overdue">
+      <LibrarianBackButton label="Quay lại danh sách" to={tabPath('overdue')} />
       <Chrome tab="overdue" stats={stats} loading={false} />
       <div className="circ-incident-detail-card circ-card">
         <div className="circ-card-head">
@@ -2234,12 +2235,7 @@ export function CirculationIncidentDetailPage() {
             <h2>{item.bookTitle}</h2>
             <p>{item.barcode} · {item.readerName}</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span>
-            <Link className="circ-btn" to="/librarian/circulation/overdue">
-              <ArrowLeft size={15} /> Quay lại danh sách
-            </Link>
-          </div>
+          <span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span>
         </div>
         <dl className="circ-incident-detail-grid">
           <div><dt>Phiếu mượn</dt><dd>{STATUS_LABELS[item.loanStatus] || item.loanStatus}</dd></div><div><dt>Loại sự cố</dt><dd>{STATUS_LABELS[item.kind] ?? item.kind}</dd></div>
@@ -2260,7 +2256,7 @@ export function CirculationIncidentDetailPage() {
           <p className="circ-hint">Tiền bồi thường = mệnh giá {item.bookPrice != null ? formatMoney(item.bookPrice) : 'chưa có'} × hệ số {factor > 0 ? factor : 'chưa cấu hình'} = {amount > 0 ? formatMoney(amount) : 'chưa tính được'}{applyOverdue && item.suggestedOverdueFine ? ` · Phí quá hạn ${formatMoney(item.suggestedOverdueFine)}` : ''}</p>
           {item.suggestedOverdueFine && item.suggestedOverdueFine > 0 && <label className="circ-check"><input type="checkbox" checked={applyOverdue} onChange={(event) => setApplyOverdue(event.target.checked)} /> Cộng phí quá hạn {formatMoney(item.suggestedOverdueFine)}</label>}
           <label className="circ-field">Ghi chú xác minh<textarea rows={4} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Ghi nhận kết quả đối chiếu sách và phiếu mượn..." /></label>
-          <div className="circ-actions"><button type="button" className="circ-btn circ-btn--primary" disabled={busy || amount <= 0 || !notes.trim() || item.loanStatus !== 'Returned'} onClick={() => void confirm()}>{busy ? 'Đang xác nhận...' : 'Xác nhận hồ sơ'}</button><button type="button" className="circ-btn" disabled={busy || !notes.trim()} onClick={() => void reject()}>Từ chối / tìm thấy sách</button><Link className="circ-btn" to={tabPath('overdue')}>Quay lại danh sách</Link></div>
+          <div className="circ-actions"><button type="button" className="circ-btn circ-btn--primary" disabled={busy || amount <= 0 || !notes.trim() || item.loanStatus !== 'Returned'} onClick={() => void confirm()}>{busy ? 'Đang xác nhận...' : 'Xác nhận hồ sơ'}</button><button type="button" className="circ-btn" disabled={busy || !notes.trim()} onClick={() => void reject()}>Từ chối / tìm thấy sách</button></div>
         </div> : (
           <>
             <div className="circ-incident-detail-note">
@@ -2279,11 +2275,6 @@ export function CirculationIncidentDetailPage() {
                 </button>
               </div>
             )}
-            <div className="circ-actions" style={{ marginTop: '1.25rem' }}>
-              <Link className="circ-btn" to="/librarian/circulation/overdue">
-                <ArrowLeft size={15} /> Quay lại danh sách
-              </Link>
-            </div>
           </>
         )}
       </div>

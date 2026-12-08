@@ -13,12 +13,12 @@
 
 /* ─── Breadcrumb & Back ─── */
 .lib-create-cat-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+  display: grid;
+  justify-items: start;
+  gap: 8px;
 }
+
+.lib-create-cat-nav .librarian-page-back-row { margin: 0; }
 
 .lib-create-cat-btn-back {
   display: inline-flex;
