@@ -11,26 +11,38 @@ public sealed class MarketBookDiscoveryService(IHttpClientFactory clients, IConf
 {
     private const string SearxngSource = "SearXNG";
 
-    public async Task<Result<IReadOnlyList<MarketBookMarketRecord>>> DiscoverAsync(string category, CancellationToken ct = default)
+    public async Task<Result<IReadOnlyList<MarketBookMarketRecord>>> DiscoverAsync(string category, string? searchText, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(category))
-            return Result<IReadOnlyList<MarketBookMarketRecord>>.Failure("Hãy chọn danh mục sách trước khi thu thập.");
+        if (string.IsNullOrWhiteSpace(category) && string.IsNullOrWhiteSpace(searchText))
+            return Result<IReadOnlyList<MarketBookMarketRecord>>.Failure("Hãy chọn danh mục hoặc nhập thông tin sách cần tìm.");
 
         var now = DateTimeOffset.Now;
         var currentMonth = $"tháng {now.Month} {now.Year}";
-        var queries = new[]
+        var requestedCategory = string.IsNullOrWhiteSpace(category) ? searchText!.Trim() : category.Trim();
+        var focus = searchText?.Trim();
+        var queries = string.IsNullOrWhiteSpace(focus) ? new[]
         {
-            $"sách bán chạy {category.Trim()} Việt Nam {currentMonth}",
-            $"sách được yêu thích {category.Trim()} Việt Nam {currentMonth}",
-            $"sách mới nổi bật {category.Trim()} Việt Nam {currentMonth}",
-            $"site:tiki.vn sách bán chạy {category.Trim()} {currentMonth}",
-            $"site:fahasa.com sách bán chạy {category.Trim()} {currentMonth}",
-            $"site:nhasachphuongnam.com sách {category.Trim()} bán chạy",
-            $"site:waka.vn sách {category.Trim()} được yêu thích"
+            $"sách bán chạy {requestedCategory} Việt Nam {currentMonth}",
+            $"sách được yêu thích {requestedCategory} Việt Nam {currentMonth}",
+            $"sách mới nổi bật {requestedCategory} Việt Nam {currentMonth}",
+            $"site:tiki.vn sách bán chạy {requestedCategory} {currentMonth}",
+            $"site:fahasa.com sách bán chạy {requestedCategory} {currentMonth}",
+            $"site:nhasachphuongnam.com sách {requestedCategory} bán chạy",
+            $"site:waka.vn sách {requestedCategory} được yêu thích"
+        } : new[]
+        {
+            $"{focus} sách {category} Việt Nam {currentMonth}",
+            $"\"{focus}\" sách {category} review OR bán chạy",
+            $"site:tiki.vn {focus} sách {category}",
+            $"site:fahasa.com {focus} sách {category}",
+            $"site:nhasachphuongnam.com {focus} sách {category}",
+            $"site:waka.vn {focus} sách {category}",
+            $"{focus} sách {category} tác giả nhà xuất bản"
         };
-        var searchTasks = queries.Select(query => SearchSearxngAsync(query, category.Trim(), ct)).ToArray();
-        var googleTask = GetGoogleBooksAsync(category.Trim(), ct);
-        var openLibraryTask = GetOpenLibraryAsync(category.Trim(), ct);
+        var searchTasks = queries.Select(query => SearchSearxngAsync(query, requestedCategory, ct)).ToArray();
+        var metadataQuery = string.IsNullOrWhiteSpace(focus) ? requestedCategory : $"{focus} {category}".Trim();
+        var googleTask = GetGoogleBooksAsync(metadataQuery, requestedCategory, ct);
+        var openLibraryTask = GetOpenLibraryAsync(metadataQuery, requestedCategory, ct);
         await Task.WhenAll(searchTasks.Cast<Task>().Append(googleTask).Append(openLibraryTask));
         var records = searchTasks.SelectMany(task => task.Result)
             .Concat(googleTask.Result)
@@ -91,11 +103,11 @@ public sealed class MarketBookDiscoveryService(IHttpClientFactory clients, IConf
         catch { return []; }
     }
 
-    private async Task<IReadOnlyList<MarketBookMarketRecord>> GetGoogleBooksAsync(string category, CancellationToken ct)
+    private async Task<IReadOnlyList<MarketBookMarketRecord>> GetGoogleBooksAsync(string query, string category, CancellationToken ct)
     {
         try
         {
-            var url = "https://www.googleapis.com/books/v1/volumes?q=" + Uri.EscapeDataString($"subject:{category}") + "&maxResults=40&orderBy=relevance&printType=books";
+            var url = "https://www.googleapis.com/books/v1/volumes?q=" + Uri.EscapeDataString(query) + "&maxResults=40&orderBy=relevance&printType=books";
             using var response = await clients.CreateClient().GetAsync(url, ct);
             if (!response.IsSuccessStatusCode) return [];
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -126,12 +138,11 @@ public sealed class MarketBookDiscoveryService(IHttpClientFactory clients, IConf
         catch { return []; }
     }
 
-    private async Task<IReadOnlyList<MarketBookMarketRecord>> GetOpenLibraryAsync(string category, CancellationToken ct)
+    private async Task<IReadOnlyList<MarketBookMarketRecord>> GetOpenLibraryAsync(string query, string category, CancellationToken ct)
     {
         try
         {
-            var query = Uri.EscapeDataString(category);
-            var url = $"https://openlibrary.org/search.json?subject={query}&limit=40&fields=title,author_name,first_publish_year,isbn,publisher,cover_i,key,subject";
+            var url = $"https://openlibrary.org/search.json?q={Uri.EscapeDataString(query)}&limit=40&fields=title,author_name,first_publish_year,isbn,publisher,cover_i,key,subject";
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.UserAgent.ParseAdd("SmartLibraryFPT/1.0 (library book discovery)");
             using var response = await clients.CreateClient().SendAsync(request, ct);

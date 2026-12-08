@@ -25,6 +25,7 @@ public sealed class MarketBookMarketRecord
 public sealed class MarketBookAnalysisRequest
 {
     public string? Category { get; set; }
+    public string? SearchText { get; set; }
     public IReadOnlyList<MarketBookMarketRecord> Records { get; set; } = [];
 }
 

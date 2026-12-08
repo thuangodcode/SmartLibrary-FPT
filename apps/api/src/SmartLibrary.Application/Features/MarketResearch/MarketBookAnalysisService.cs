@@ -35,6 +35,7 @@ public sealed class MarketBookAnalysisService
 
     public async Task<Result<MarketBookAnalysisResult>> CollectAndAnalyzeAsync(
         string category,
+        string? searchText,
         string role,
         Guid? userId,
         CancellationToken ct = default)
@@ -44,10 +45,10 @@ public sealed class MarketBookAnalysisService
         var settings = await _settings.GetEntityAsync(ct);
         if (!settings.IsEnabled || !settings.LibrarianAiEnabled)
             return Result<MarketBookAnalysisResult>.Failure("Dịch vụ AI đề xuất nhập sách chưa được Admin bật.");
-        var discovered = await _discovery.DiscoverAsync(category, ct);
+        var discovered = await _discovery.DiscoverAsync(category, searchText, ct);
         if (!discovered.IsSuccess)
             return Result<MarketBookAnalysisResult>.Failure(discovered.Error ?? "Không thu thập được dữ liệu từ các nguồn.");
-        return await AnalyzeAsync(new MarketBookAnalysisRequest { Category = category, Records = discovered.Data! }, role, userId, ct,
+        return await AnalyzeAsync(new MarketBookAnalysisRequest { Category = category, SearchText = searchText, Records = discovered.Data! }, role, userId, ct,
             new HashSet<string>(["Google Books", "Open Library", "SearXNG"], StringComparer.OrdinalIgnoreCase));
     }
 
@@ -70,34 +71,32 @@ public sealed class MarketBookAnalysisService
         if (!credential.IsSuccess)
             return Result<MarketBookAnalysisResult>.Failure(credential.Error ?? "Chưa cấu hình nhà cung cấp AI.");
 
-        if (string.IsNullOrWhiteSpace(request.Category))
-            return Result<MarketBookAnalysisResult>.Failure("Hãy chọn danh mục cần nghiên cứu trước khi phân tích.");
-        var requestedCategory = request.Category.Trim();
+        if (string.IsNullOrWhiteSpace(request.Category) && string.IsNullOrWhiteSpace(request.SearchText))
+            return Result<MarketBookAnalysisResult>.Failure("Hãy chọn danh mục hoặc nhập thông tin sách cần tìm.");
+        var requestedCategory = string.IsNullOrWhiteSpace(request.Category) ? request.SearchText!.Trim() : request.Category.Trim();
         var records = new List<MarketBookMarketRecord>();
         foreach (var row in request.Records)
         {
             var validationError = ValidateRecord(row);
             if (validationError is not null)
                 return Result<MarketBookAnalysisResult>.Failure(validationError);
-            if (!SameText(row.Category, requestedCategory))
+            if (!string.IsNullOrWhiteSpace(request.Category) && !SameText(row.Category, requestedCategory))
                 continue;
             records.Add(row);
         }
 
         var searchRows = records.Where(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)).ToList();
-        var webResults = automaticSources?.Contains("SearXNG") == true
-            ? searchRows.Take(50).Select(row => new MarketBookWebResult
+        var webResults = searchRows.Select(row => new MarketBookWebResult
             {
                 Title = row.Title,
                 SourceName = DisplaySourceName(row),
                 SourceUrl = row.SourceUrl,
                 Snippet = row.EvidenceSnippet,
                 CapturedAt = row.CapturedAt
-            }).ToList()
-            : [];
+            }).ToList();
         if (searchRows.Count > 0)
         {
-            var extractedBooks = await ExtractBooksFromSearchAsync(credential.Data!, requestedCategory, searchRows, records, ct);
+            var extractedBooks = await ExtractBooksFromSearchAsync(credential.Data!, requestedCategory, request.SearchText, searchRows, records, ct);
             records = records.Where(row => !row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase))
                 .Concat(extractedBooks).ToList();
         }
@@ -252,6 +251,7 @@ public sealed class MarketBookAnalysisService
     private async Task<IReadOnlyList<MarketBookMarketRecord>> ExtractBooksFromSearchAsync(
         AiRuntimeCredential credential,
         string category,
+        string? searchText,
         IReadOnlyList<MarketBookMarketRecord> searchRows,
         IReadOnlyList<MarketBookMarketRecord> metadataRows,
         CancellationToken ct)
@@ -268,7 +268,7 @@ public sealed class MarketBookAnalysisService
             var sourceJson = JsonSerializer.Serialize(sources);
             var prompt = $"""
             Trích xuất các ĐẦU SÁCH cụ thể được nhắc đến trong kết quả tìm kiếm web bên dưới.
-            Danh mục cần tìm: {category}. Ngày hiện tại: {DateTimeOffset.Now:yyyy-MM-dd}.
+            Danh mục cần tìm: {category}. Yêu cầu cụ thể: {searchText}. Ngày hiện tại: {DateTimeOffset.Now:yyyy-MM-dd}.
             Bỏ qua bài có ngày cũ hơn 2 tháng; nếu không xác định được ngày thì chỉ giữ nếu tiêu đề/nội dung thể hiện rõ là xu hướng hiện tại.
             Không xem tiêu đề bài báo là tên sách. Không bịa tên, tác giả, ISBN, số bán, ngày hoặc nguồn.
             Chỉ trả JSON array thuần gồm object có các trường title, author (hoặc null), reason (bằng chứng ngắn từ snippet), sourceUrl (URL chính xác từ kết quả).

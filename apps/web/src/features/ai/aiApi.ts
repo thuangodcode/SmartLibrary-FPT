@@ -375,8 +375,8 @@ export const getAcquisitionSuggestions = (
   records: MarketBookMarketRecord[],
 ) => callApi<MarketBookAnalysisResult>(token, '/api/v1/ai/acquisition-suggestions', json({ category, records }));
 
-export const collectAcquisitionSuggestions = (token: string, category: string) =>
-  callApi<MarketBookAnalysisResult>(token, '/api/v1/ai/acquisition-suggestions/collect', json({ category }));
+export const collectAcquisitionSuggestions = (token: string, category: string, searchText?: string) =>
+  callApi<MarketBookAnalysisResult>(token, '/api/v1/ai/acquisition-suggestions/collect', json({ category, searchText }));
 
 export const getAcquisitionSuggestionHistory = (token: string, limit = 20) =>
   callApi<MarketBookAnalysisHistoryItem[]>(token, `/api/v1/ai/acquisition-suggestions/history?limit=${limit}`, { method: 'GET' });

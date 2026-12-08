@@ -187,7 +187,7 @@ public class AiSettingsController : ControllerBase
         if (!TryGetCurrentUserId(out var actorId))
             return Unauthorized(ApiResponse<object>.Fail("Không xác định được tài khoản."));
 
-        var result = await _marketBooks.CollectAndAnalyzeAsync(request.Category ?? string.Empty, CurrentRole(), actorId, ct);
+        var result = await _marketBooks.CollectAndAnalyzeAsync(request.Category ?? string.Empty, request.SearchText, CurrentRole(), actorId, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
 
