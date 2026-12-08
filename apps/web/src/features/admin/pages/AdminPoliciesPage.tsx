@@ -664,7 +664,7 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
           {form.policyType === 'FineFee' && <p className="pol-field-hint">Tiền bồi thường = mệnh giá sách × hệ số riêng cho hư hỏng nhẹ, hư hỏng nặng hoặc mất sách. Ví dụ sách 100.000đ, hệ số 1.5 thì bồi thường 150.000đ. Thay đổi hệ số chỉ áp dụng cho hồ sơ xác nhận sau đó.</p>}
           {form.policyType === 'Reservation' && <p className="pol-field-hint">Các giá trị này áp dụng trực tiếp cho lịch nhận sách mới: số ngày được đặt trước và giờ bắt đầu/kết thúc từng buổi. Khung giờ buổi sáng phải kết thúc trước hoặc đúng giờ bắt đầu buổi chiều.</p>}
           {form.policyType === 'BorrowDuration' && <p className="pol-field-hint">Phí mượn ngoài trường áp dụng cho mỗi lượt mượn của độc giả External; Student và Lecturer được miễn. Thay đổi mức phí chỉ áp dụng cho lượt mượn phát sinh sau khi policy có hiệu lực.</p>}
-          {policyFeeWarning(form.policyType, form.parameters) && <p className="pol-empty--error" role="alert">{policyFeeWarning(form.policyType, form.parameters)}</p>}
+          {policyFeeWarning() && <p className="pol-empty--error" role="alert">{policyFeeWarning()}</p>}
           {form.policyType === 'Renewal' && <p className="pol-field-hint">Phí gia hạn ngoài trường áp dụng mỗi lần cho độc giả External; Student và Lecturer được miễn. Thay đổi chỉ áp dụng cho lần gia hạn mới. “Không gia hạn khi quá hạn” áp dụng cho cả độc giả và thủ thư; hạn trả tính theo ngày Việt Nam.</p>}
           <h2 className="pol-section-title">Cấu hình chính sách · {TYPE_LABELS[form.policyType]}</h2>
           <div className="pol-form-grid">

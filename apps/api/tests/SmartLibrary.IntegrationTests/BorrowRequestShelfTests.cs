@@ -18,7 +18,7 @@ public sealed partial class CopyLifecycleTests
         await db.SaveChangesAsync();
         var readerId = await db.BorrowRecords.Select(x => x.ReaderId).SingleAsync();
         var service = Service(db);
-        var slot = (await service.GetPickupSlotsAsync(readerId)).First();
+        var slot = (await service.GetPickupScheduleAsync(readerId)).Slots.First();
         var requested = await service.RequestBorrowBookAsync(readerId, copy.BookId, slot.PickupAt);
         Assert.True(requested.IsSuccess, requested.Error);
         db.ChangeTracker.Clear();

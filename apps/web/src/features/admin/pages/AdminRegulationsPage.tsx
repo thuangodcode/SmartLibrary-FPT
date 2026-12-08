@@ -84,8 +84,6 @@ function PickupScheduleSettings({ authHeaders, showToast, toast, pageMode }: {
   const [displayCode, setDisplayCode] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
     try {
       const listResponse = await fetch(`${API_BASE_URL}/api/v1/policy-rules?type=Reservation&page=1&pageSize=100`, { headers: authHeaders });
       const listJson = await parseApiResponse<ApiResult<{ items: PickupPolicy[] }>>(listResponse);
@@ -131,7 +129,10 @@ function PickupScheduleSettings({ authHeaders, showToast, toast, pageMode }: {
     }
   }, [authHeaders]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   useEffect(() => {
     if (pageMode !== 'view') return;
@@ -207,7 +208,7 @@ function PickupScheduleSettings({ authHeaders, showToast, toast, pageMode }: {
       {toast && <div className={`reg-toast reg-toast--${toast.tone}`}>{toast.message}</div>}
       <nav className="reg-crumb" aria-label="Breadcrumb"><Link to="/admin">Quản trị</Link><span>/</span><Link to="/admin/regulations">Quản lý quy định</Link><span>/</span><strong>{pageMode === 'view' ? 'Chi tiết lịch nhận sách' : 'Chỉnh sửa lịch nhận sách'}</strong></nav>
       <div className={`reg-card ${pageMode === 'view' ? 'reg-detail' : 'reg-form'}`}>
-        {loading ? <div className="reg-empty"><LoaderCircle className="spin" size={22} /> Đang tải cấu hình...</div> : error ? <div className="reg-empty reg-empty--error">{error}<button type="button" className="reg-btn" onClick={() => void load()}>Thử tải lại</button></div> : <>
+      {loading ? <div className="reg-empty"><LoaderCircle className="spin" size={22} /> Đang tải cấu hình...</div> : error ? <div className="reg-empty reg-empty--error">{error}<button type="button" className="reg-btn" onClick={() => { setLoading(true); setError(''); void load(); }}>Thử tải lại</button></div> : <>
           <header className={pageMode === 'view' ? 'reg-detail-head' : 'reg-form-head'}>
             <div className={pageMode === 'view' ? 'reg-detail-title' : undefined}>
               {pageMode === 'view' && <div className="reg-detail-meta"><span className="reg-code">{displayCode || '—'}</span><span className="reg-tag">Đặt trước sách</span><span className={`reg-status reg-status--${policy?.status}`}>{policy?.status === 'Active' ? 'Đang áp dụng' : (STATUS_LABELS[policy?.status as RegulationStatus] ?? policy?.status)}</span></div>}

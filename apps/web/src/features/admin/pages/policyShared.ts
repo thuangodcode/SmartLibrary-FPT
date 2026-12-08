@@ -286,7 +286,7 @@ function isIntInRange(value: string, min: number, max: number): boolean {
   return Number.isInteger(number) && number >= min && number <= max;
 }
 
-export function policyFeeWarning(_type: PolicyType, _parameters: PolicyParameter[]): string | null {
+export function policyFeeWarning(): string | null {
   return null;
 }
 

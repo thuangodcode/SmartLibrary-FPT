@@ -118,7 +118,7 @@ public sealed partial class CopyLifecycleTests
         await using (var db = fixture.Context())
         {
             var service = Service(db);
-            var slot = (await service.GetPickupSlotsAsync()).First();
+            var slot = (await service.GetPickupScheduleAsync()).Slots.First();
             var request = await service.RequestBorrowBookAsync(readerId, bookId, slot.PickupAt);
             Assert.True(request.IsSuccess, request.Error); loanId = request.Data!.Id;
             Assert.Equal("Pending", request.Data.Status);
@@ -138,7 +138,7 @@ public sealed partial class CopyLifecycleTests
             Assert.True((await service.ConfirmIncidentAsync(incident.Id, new() { Severity = "Light", Notes = "Xác minh chỉ xước bìa, còn dùng được." }, fixture.StaffId)).IsSuccess);
             Assert.IsType<OkObjectResult>(await new BookCopiesController(db).TransferLocations(new([new(fixture.CopyId, fixture.ShelfA)]), service));
             Assert.Equal(1, (await db.Books.SingleAsync()).AvailableCopies);
-            var slot = (await service.GetPickupSlotsAsync()).First();
+            var slot = (await service.GetPickupScheduleAsync()).Slots.First();
             Assert.False((await service.RequestBorrowBookAsync(readerId, bookId, slot.PickupAt)).IsSuccess);
             Assert.True((await service.PayFineAsync((await db.Fines.SingleAsync()).Id, fixture.StaffId)).IsSuccess);
             var second = await service.RequestBorrowBookAsync(readerId, bookId, slot.PickupAt);
@@ -285,7 +285,8 @@ public sealed partial class CopyLifecycleTests
         loan.DueDate = DateTime.UtcNow.AddDays(1); await db.SaveChangesAsync();
         var oldDue = loan.DueDate;
         Assert.True((await service.RenewAsync(loan.Id, fixture.StaffId, byLibrarian: true)).IsSuccess);
-        Assert.Equal(CirculationRules.CalculateDueDate(oldDue!.Value, 7, CirculationRules.IsMorningDue(oldDue.Value)), loan.DueDate);
+        var settings = await new CirculationRepository(db).GetSettingsAsync(default);
+        Assert.Equal(CirculationRules.CalculateDueDate(oldDue!.Value, 7, CirculationRules.IsMorningDue(oldDue.Value, settings), settings), loan.DueDate);
         Assert.False((await service.RenewAsync(loan.Id, fixture.StaffId, byLibrarian: true)).IsSuccess);
         Assert.Equal(1, loan.RenewalCount);
     }

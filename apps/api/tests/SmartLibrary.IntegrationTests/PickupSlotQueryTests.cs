@@ -43,7 +43,7 @@ public sealed partial class CopyLifecycleTests
         loan.Status = SmartLibrary.Domain.Enums.BorrowStatus.Pending;
         loan.PickupAt = DateTime.UtcNow.AddDays(-2);
         await db.SaveChangesAsync();
-        var slots = await Service(db).GetPickupSlotsAsync(readerId);
+        var slots = (await Service(db).GetPickupScheduleAsync(readerId)).Slots;
         Assert.NotEmpty(slots);
     }
 }

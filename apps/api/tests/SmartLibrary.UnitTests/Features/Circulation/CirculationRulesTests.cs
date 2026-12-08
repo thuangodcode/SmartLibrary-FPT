@@ -31,7 +31,8 @@ public class CirculationRulesTests
     {
         var due = new DateTime(2026, 11, 25, utcHour, 0, 0, DateTimeKind.Utc);
         CirculationRules.IsMorningDue(due).Should().Be(morning);
-        CirculationRules.CalculateDueDate(due, 7, CirculationRules.IsMorningDue(due)).Should().Be(due.AddDays(7));
+        var settings = new CirculationSettings();
+        CirculationRules.CalculateDueDate(due, 7, CirculationRules.IsMorningDue(due, settings), settings).Should().Be(due.AddDays(7));
     }
 
     [Fact]
@@ -141,7 +142,7 @@ public class CirculationRulesTests
     public void PickupSlots_OffersAfternoonAndHonorsTwoDayLimitAndSessionEnd()
     {
         var now = new DateTimeOffset(2026, 11, 30, 5, 30, 0, TimeSpan.Zero); // 12:30 in Vietnam
-        var settings = new CirculationSettings { PickupSlotMinutes = 30, PickupDaysAhead = 14, PickupCapacityPerSlot = 3 };
+        var settings = new CirculationSettings { PickupSlotMinutes = 30, PickupDaysAhead = 2, PickupCapacityPerSlot = 3 };
         var zone = TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time");
         var localSlots = CirculationRules.PickupSlots(settings, now)
             .Select(slot => TimeZoneInfo.ConvertTime(slot.PickupAt, zone))
@@ -317,13 +318,13 @@ public class CirculationRulesTests
     public void ValidateIncidentConfirmation_LostNeedsPolicyFee()
     {
         CirculationRules.ValidateIncidentConfirmation(
-            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Lost, 10000, 0)
-            .Should().Contain("lost_book_fee");
+            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Lost, 0, 0, 0, 10000)
+            .Should().Contain("hệ số bồi thường mất sách");
         CirculationRules.ValidateIncidentConfirmation(
-            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 10000, 200000)
+            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 0.3m, 0.7m, 1.5m, 10000)
             .Should().Contain("thất lạc");
         CirculationRules.ValidateIncidentConfirmation(
-            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Lost, 10000, 200000)
+            BookIncidentKind.Lost, BookIncidentStatus.PendingReview, BookIncidentSeverity.Lost, 0.3m, 0.7m, 1.5m, 10000)
             .Should().BeNull();
     }
 
@@ -331,14 +332,13 @@ public class CirculationRulesTests
     public void ValidateIncidentConfirmation_LightDamageUsesAdminFee()
     {
         CirculationRules.ValidateIncidentConfirmation(
-            BookIncidentKind.Damage, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 0, 200000)
-            .Should().Contain("damage_fee");
+            BookIncidentKind.Damage, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 0, 0.7m, 1.5m, 10000)
+            .Should().Contain("hư hỏng nhẹ");
         CirculationRules.ValidateIncidentConfirmation(
-            BookIncidentKind.Damage, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 10000, 200000)
+            BookIncidentKind.Damage, BookIncidentStatus.PendingReview, BookIncidentSeverity.Light, 0.3m, 0.7m, 1.5m, 10000)
             .Should().BeNull();
-        CirculationRules.PolicyFee(new CirculationSettings { DamageFee = 10000, LostFee = 200000 }, BookIncidentSeverity.Light)
-            .Should().Be(10000);
-        CirculationRules.PolicyFee(new CirculationSettings { DamageFee = 10000, LostFee = 200000 }, BookIncidentSeverity.Lost)
-            .Should().Be(200000);
+        CirculationRules.CompensationFactor(new CirculationSettings { LightDamageCompensationFactor = 0.3m }, BookIncidentSeverity.Light)
+            .Should().Be(0.3m);
+        CirculationRules.CalculateCompensation(100000, 1.5m).Should().Be(150000);
     }
 }
