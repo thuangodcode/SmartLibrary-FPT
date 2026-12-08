@@ -153,6 +153,7 @@ export const DEFAULT_PARAMS: Record<PolicyType, PolicyParameter[]> = {
     { key: 'hold_hours', value: '', label: 'Thời gian giữ sách (giờ)' },
     { key: 'pickup_deadline_hours', value: '', label: 'Hạn nhận sách (giờ)' },
     { key: 'pickup_days_ahead', value: '2', label: 'Số ngày đặt lịch nhận trước tối đa' },
+    { key: 'pickup_capacity_per_slot', value: '5', label: 'Số lượt nhận sách tối đa mỗi khung giờ' },
   ],
   FineFee: [
     { key: 'overdue_fee_per_day', value: '', label: 'Phạt quá hạn mỗi ngày (đồng)' },
@@ -176,7 +177,7 @@ const WINDOW_DAY_KEYS = new Set(['self_renew_before_days', 'self_renew_after_day
 const HOUR_KEYS = new Set(['hold_hours', 'pickup_deadline_hours', 'pickup_slot_minutes']);
 const COUNT_KEYS = new Set([
   'max_books', 'max_books_student', 'max_books_lecturer',
-  'max_renewals', 'pickup_days_ahead',
+  'max_renewals', 'pickup_days_ahead', 'pickup_capacity_per_slot',
 ]);
 const FEE_KEYS = new Set([
   'overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee',
@@ -221,6 +222,7 @@ export function policyParameterLabel(type: PolicyType, key: string, savedLabel?:
     renewal_days_en: 'Số ngày mỗi lần gia hạn',
     pickup_slot_minutes: 'Thời lượng mỗi khung nhận sách (phút)',
     pickup_days_ahead: 'Số ngày được đặt lịch trước',
+    pickup_capacity_per_slot: 'Số lượt nhận sách tối đa mỗi khung giờ',
     damaged_book_fee: 'Phí hư hỏng nhẹ (đồng)',
     lost_fee: 'Phí hư nặng / mất sách (đồng)',
     lost_book_fee: 'Phí hư nặng / mất sách (đồng)',

@@ -106,6 +106,7 @@ public record CirculationSettings
     public int PickupDeadlineHours { get; init; } = 24;
     public int PickupSlotMinutes { get; init; } = 30;
     public int PickupDaysAhead { get; init; } = 14;
+    public int PickupCapacityPerSlot { get; init; } = 5;
     public bool BlockBorrowIfOverdue { get; init; } = true;
 }
 

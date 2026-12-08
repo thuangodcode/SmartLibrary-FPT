@@ -180,7 +180,8 @@ public static class CirculationRules
             }
         }
 
-        return slots.Select(pickupAt => new PickupSlotDto(pickupAt, int.MaxValue, int.MaxValue)).ToList();
+        var capacity = Math.Max(1, settings.PickupCapacityPerSlot);
+        return slots.Select(pickupAt => new PickupSlotDto(pickupAt, capacity, capacity)).ToList();
     }
 
     public static bool IsPickupSlot(CirculationSettings settings, DateTimeOffset pickupAt, DateTimeOffset now)

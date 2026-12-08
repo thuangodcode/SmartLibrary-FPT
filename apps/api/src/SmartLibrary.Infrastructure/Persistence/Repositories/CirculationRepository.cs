@@ -268,6 +268,28 @@ public class CirculationRepository : ICirculationRepository
         => _db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtext({readerId.ToString()})::bigint)", ct);
 
+    public Task LockPickupSlotAsync(DateTime pickupAtUtc, CancellationToken ct)
+        => _db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({"pickup:" + pickupAtUtc.ToUniversalTime().ToString("O")})::bigint)", ct);
+
+    public Task<int> CountPickupRequestsAsync(DateTime pickupAtUtc, CancellationToken ct)
+        => _db.BorrowRecords.CountAsync(x => x.PickupAt == pickupAtUtc
+            && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved), ct);
+
+    public async Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(
+        IReadOnlyList<DateTime> pickupTimesUtc, CancellationToken ct)
+    {
+        var times = pickupTimesUtc.Distinct().ToArray();
+        if (times.Length == 0) return new Dictionary<DateTime, int>();
+
+        return await _db.BorrowRecords.AsNoTracking()
+            .Where(x => x.PickupAt.HasValue && times.Contains(x.PickupAt.Value)
+                && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
+            .GroupBy(x => x.PickupAt!.Value)
+            .Select(group => new { PickupAt = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(x => x.PickupAt, x => x.Count, ct);
+    }
+
     public Task LockReservationBookAsync(Guid bookId, CancellationToken ct)
         => _db.Database.ExecuteSqlInterpolatedAsync(
             $"SELECT pg_advisory_xact_lock(hashtext({"reservation:" + bookId})::bigint)", ct);
@@ -866,6 +888,7 @@ public class CirculationRepository : ICirculationRepository
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
             PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
+            PickupCapacityPerSlot = Math.Clamp(ReadInt(reservation, "pickup_capacity_per_slot") ?? 5, 1, 200),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
     }
