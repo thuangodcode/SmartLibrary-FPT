@@ -23,6 +23,7 @@ import {
   X,
   CircleHelp,
   MessagesSquare,
+  History,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -64,6 +65,7 @@ const navigation = [
   { label: 'Thống kê & báo cáo', to: '/librarian/reports', icon: ChartNoAxesCombined, end: false },
   { label: 'Thiết lập AI nghiệp vụ', to: '/librarian/ai-settings', icon: Sparkles, end: false },
   { label: 'AI đề xuất sách nên nhập', to: '/librarian/ai-recommendations', icon: BookPlus, end: false },
+  { label: 'Lịch sử tìm sách AI', to: '/librarian/ai-search-history', icon: History, end: false },
 ];
 
 const EXPAND_DELAY_MS = 140;

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SmartLibrary.Application.Common;
@@ -20,13 +21,18 @@ public class RagController : ControllerBase
     private readonly AiInsightsService _insights;
     private readonly AiSettingsService _settings;
     private readonly PolicyRuleService _policyRules;
+    private readonly IRagBookSearchHistoryRepository _bookSearchHistory;
+    private readonly ILogger<RagController> _logger;
 
-    public RagController(RagService rag, AiInsightsService insights, AiSettingsService settings, PolicyRuleService policyRules)
+    public RagController(RagService rag, AiInsightsService insights, AiSettingsService settings, PolicyRuleService policyRules,
+        IRagBookSearchHistoryRepository bookSearchHistory, ILogger<RagController> logger)
     {
         _rag = rag;
         _insights = insights;
         _settings = settings;
         _policyRules = policyRules;
+        _bookSearchHistory = bookSearchHistory;
+        _logger = logger;
     }
 
     [HttpPost("ask")]
@@ -36,6 +42,25 @@ public class RagController : ControllerBase
         var result = await _rag.AskAsync(request.Question, CurrentRole(), userId, request.ConversationContext, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
+
+        if (userId != Guid.Empty && string.Equals(request.Topic, "books", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await _bookSearchHistory.SaveAsync(new SmartLibrary.Domain.Entities.ReaderBookSearchHistory
+                {
+                    UserId = userId,
+                    Topic = "books",
+                    Question = request.Question.Trim(),
+                    Answer = result.Data!.Answer,
+                    SourcesJson = JsonSerializer.Serialize(result.Data.Sources)
+                }, ct);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Could not save reader book-search chat history for {UserId}", userId);
+            }
+        }
 
         return Ok(ApiResponse<RagAskResultDto>.Ok(result.Data!));
     }

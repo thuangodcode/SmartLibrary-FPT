@@ -103,6 +103,23 @@ export interface RagAskResult {
   sources: RagSource[];
 }
 
+export interface LibrarianBookSearchHistoryItem {
+  id: string;
+  createdAt: string;
+  readerName: string;
+  readerCode?: string | null;
+  question: string;
+  answer: string;
+  sources: RagSource[];
+}
+
+export interface LibrarianBookSearchHistoryPage {
+  items: LibrarianBookSearchHistoryItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 export interface MarketBookSourceReference {
   sourceName: string;
   sourceUrl: string;
@@ -387,8 +404,17 @@ export const getLibrarianWorkspace = (token: string, days = 30) =>
 export const getPersonalizedRecommendations = (token: string) =>
   callApi<AiBookSuggestion[]>(token, '/api/v1/rag/recommendations', { method: 'GET' });
 
-export const askRag = (token: string, question: string, conversationContext?: string) =>
-  callApi<RagAskResult>(token, '/api/v1/rag/ask', json({ question, conversationContext }));
+export const askRag = (token: string, question: string, conversationContext?: string, topic?: string) =>
+  callApi<RagAskResult>(token, '/api/v1/rag/ask', json({ question, conversationContext, topic }));
+
+export const getLibrarianBookSearchHistory = (
+  token: string,
+  filters: { from?: string; to?: string; search?: string; page?: number; pageSize?: number },
+) => {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)); });
+  return callApi<LibrarianBookSearchHistoryPage>(token, `/api/v1/librarian/ai/book-search-history?${params}`, { method: 'GET' });
+};
 
 export const getReaderAiSuggestedQuestions = (token: string) =>
   callApi<string[]>(token, '/api/v1/rag/suggested-questions', { method: 'GET' });

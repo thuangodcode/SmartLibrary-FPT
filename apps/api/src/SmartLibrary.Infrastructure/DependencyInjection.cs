@@ -50,6 +50,7 @@ public static class DependencyInjection
         services.AddScoped<IAiSettingsRepository, AiSettingsRepository>();
         services.AddScoped<IAiWorkspaceRepository, AiWorkspaceRepository>();
         services.AddScoped<IRagDocumentRepository, RagDocumentRepository>();
+        services.AddScoped<IRagBookSearchHistoryRepository, RagBookSearchHistoryRepository>();
         services.AddScoped<IMarketBookAnalysisRepository, MarketBookAnalysisRepository>();
         services.AddScoped<MarketBookDiscoveryService>();
         services.AddScoped<MarketBookAnalysisService>();

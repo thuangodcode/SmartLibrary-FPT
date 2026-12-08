@@ -26,6 +26,7 @@ const LibrarianReportDetailPage = lazy(() => import('./features/librarian/pages/
 const LibrarianModulePage = lazy(() => import('./features/librarian/pages/LibrarianModulePage'));
 const LibrarianAiPage = lazy(() => import('./features/librarian/pages/LibrarianAiPage'));
 const LibrarianAiRecommendationsPage = lazy(() => import('./features/librarian/pages/LibrarianAiRecommendationsPage'));
+const LibrarianAiSearchHistoryPage = lazy(() => import('./features/librarian/pages/LibrarianAiSearchHistoryPage'));
 const AdminAiSettingsPage = lazy(() => import('./features/admin/pages/AdminAiSettingsPage'));
 const LibrarianCategoriesPage = lazy(() => import('./features/librarian/pages/LibrarianCategoriesPage'));
 const LibrarianCopiesPage = lazy(() => import('./features/librarian/pages/LibrarianCopiesPage'));
@@ -176,6 +177,7 @@ function App() {
         <Route path="fines" element={<LibrarianModulePage />} />
         <Route path="ai-settings" element={<LibrarianAiPage />} />
         <Route path="ai-recommendations" element={<LibrarianAiRecommendationsPage />} />
+        <Route path="ai-search-history" element={<LibrarianAiSearchHistoryPage />} />
         <Route path="circulation" element={<Navigate to="/librarian/circulation/loans" replace />} />
         <Route path="circulation/direct-borrow" element={<DirectCheckoutPage />} />
         <Route path="circulation/incidents/:incidentId" element={<CirculationIncidentDetailPage />} />

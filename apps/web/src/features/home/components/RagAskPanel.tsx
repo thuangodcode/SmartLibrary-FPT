@@ -243,7 +243,7 @@ const RagAskPanel = () => {
       : [...current, { id, question: prompt.trim(), loading: true }]);
 
     try {
-      const result = await askRag(accessToken, prompt.trim(), conversationContext);
+      const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
       setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
     } catch (askError) {
       const message = askError instanceof Error ? askError.message : '';
@@ -251,7 +251,7 @@ const RagAskPanel = () => {
         || message.length > 180;
       if (shouldRetry) {
         try {
-          const result = await askRag(accessToken, prompt.trim(), conversationContext);
+          const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
           setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
           return;
         } catch (retryError) {

@@ -49,6 +49,7 @@ public class AppDbContext : DbContext
     public DbSet<BookIncident> BookIncidents => Set<BookIncident>();
     public DbSet<AiSetting> AiSettings => Set<AiSetting>();
     public DbSet<AiMarketBookAnalysis> AiMarketBookAnalyses => Set<AiMarketBookAnalysis>();
+    public DbSet<ReaderBookSearchHistory> ReaderBookSearchHistory => Set<ReaderBookSearchHistory>();
     public DbSet<UserAiSetting> UserAiSettings => Set<UserAiSetting>();
     public DbSet<CirculationReminderSetting> CirculationReminderSettings => Set<CirculationReminderSetting>();
     public DbSet<RagDocument> RagDocuments => Set<RagDocument>();

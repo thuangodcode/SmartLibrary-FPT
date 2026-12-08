@@ -126,16 +126,10 @@ public sealed class MarketBookAnalysisService
 
         var analyzedAt = DateTimeOffset.UtcNow;
         var sourceStatuses = BuildSourceStatuses(request.Records, records, analyzedAt, automaticSources ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        var marketVerifiedIdentities = automaticSources?.Contains("SearXNG") == true
-            ? externalRecords
-                .Where(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(row.EvidenceSnippet))
-                .Select(BookIdentity)
-                .ToHashSet(StringComparer.Ordinal)
-            : null;
+        var hasMarketBookEvidence = externalRecords.Any(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(row.EvidenceSnippet));
         var groups = externalRecords
             .GroupBy(row => BookIdentity(row), StringComparer.Ordinal)
-            .Where(group => marketVerifiedIdentities is null || marketVerifiedIdentities.Contains(group.Key))
             .Select(group => BuildSuggestion(group.ToList(), records, analyzedAt))
             .OrderByDescending(book => book.Sources.Any(source => source.SourceName == "SearXNG"))
             .ThenByDescending(book => book.Score)
@@ -144,7 +138,7 @@ public sealed class MarketBookAnalysisService
             .ToList();
 
         var aiSummary = string.Empty;
-        if (groups.Count > 0)
+        if (groups.Count > 0 && hasMarketBookEvidence)
             aiSummary = await GenerateMarketSummaryAsync(credential.Data!, requestedCategory, groups, ct);
         var summary = groups.Count == 0
             ? records.Count == 0
@@ -152,7 +146,9 @@ public sealed class MarketBookAnalysisService
                 : excludedCount > 0
                     ? $"Đã loại {excludedCount} đầu sách trùng với catalog thư viện. Các sách còn lại được xếp theo đánh giá công khai nếu nguồn có cung cấp; dữ liệu này không đại diện cho lượt bán tại Việt Nam."
                     : "Đã tìm thấy metadata sách mới, nhưng nguồn miễn phí không cung cấp đủ đánh giá công khai để xếp hạng. Không suy đoán lượt bán hoặc lượt đọc."
-            : string.IsNullOrWhiteSpace(aiSummary)
+            : !hasMarketBookEvidence
+                ? $"Đã tìm thấy {groups.Count} đầu sách mới trong nguồn tra cứu thư mục công khai. Chưa có bằng chứng xu hướng đủ rõ để xếp hạng mức độ phổ biến; danh sách sách được đưa ra để thủ thư xem xét."
+                : string.IsNullOrWhiteSpace(aiSummary)
                 ? $"Đã đối chiếu {externalRecords.Count} bản ghi sách mới thuộc {sourceStatuses.Count(source => source.BookCount > 0)} nguồn. Danh sách chỉ gồm đầu sách chưa có trong catalog; điểm chỉ dựa trên đánh giá công khai khi nguồn cung cấp, không phải số liệu bán tại Việt Nam."
                 : aiSummary;
 
@@ -409,7 +405,7 @@ public sealed class MarketBookAnalysisService
             AverageRating = weightedRating,
             RatingCount = ratingCount > 0 ? ratingCount : null,
             BestRank = null,
-            SourceCount = distinctSources.Count(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)),
+            SourceCount = distinctSources.Count,
             Score = score,
             Confidence = Math.Round(totalWeight, 0),
             Priority = priority,

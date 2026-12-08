@@ -270,11 +270,12 @@ export default function MarketBookAcquisitionPanel({
               <Bookmark size={14} /> Xuất sách đã lưu ({analysis.suggestions.filter((book) => savedTitles.includes(book.title)).length})
             </button>
           </div>
-          {shownBooks.length > 0 ? (
+          {shownBooks.length > 0 && (
             <div className="market-acquisition-results">
               {shownBooks.map((book) => <MarketBookCard key={`${book.title}-${book.isbn ?? ''}`} book={book} saved={savedTitles.includes(book.title)} onToggleSaved={() => toggleSaved(book.title)} />)}
             </div>
-          ) : (analysis.webResults?.length ?? 0) > 0 ? (
+          )}
+          {(analysis.webResults?.length ?? 0) > 0 && (
             <section className="market-web-results" aria-labelledby="market-web-results-title">
               <header><div><h3 id="market-web-results-title">Kết quả web tìm được</h3><p>AI chưa nhận diện được đầu sách đủ chắc chắn; bạn vẫn có thể xem trực tiếp các trang nguồn và nội dung tìm kiếm.</p></div><span>{analysis.webResults!.length} kết quả</span></header>
               <div className="market-web-results-list">
@@ -287,9 +288,10 @@ export default function MarketBookAcquisitionPanel({
                 ))}
               </div>
             </section>
-          ) : analysis.sources.find((source) => source.sourceName === 'SearXNG')?.resultCount ? (
+          )}
+          {shownBooks.length === 0 && (analysis.webResults?.length ?? 0) === 0 && analysis.sources.find((source) => source.sourceName === 'SearXNG')?.resultCount ? (
             <p className="ai-biz-blank">{"API \u0111ang b\u00e1o c\u00f3 k\u1ebft qu\u1ea3 SearXNG nh\u01b0ng ch\u01b0a g\u1eedi danh s\u00e1ch chi ti\u1ebft. H\u00e3y deploy l\u1ea1i API Render \u0111\u1ec3 nh\u1eadn danh s\u00e1ch link ngu\u1ed3n."}</p>
-          ) : <p className="ai-biz-blank">{"Ch\u01b0a t\u00ecm th\u1ea5y k\u1ebft qu\u1ea3 web ho\u1eb7c s\u00e1ch ph\u00f9 h\u1ee3p. H\u00e3y th\u1eed danh m\u1ee5c kh\u00e1c ho\u1eb7c t\u00ecm l\u1ea1i sau."}</p>}
+          ) : shownBooks.length === 0 && (analysis.webResults?.length ?? 0) === 0 ? <p className="ai-biz-blank">{"Ch\u01b0a t\u00ecm th\u1ea5y k\u1ebft qu\u1ea3 web ho\u1eb7c s\u00e1ch ph\u00f9 h\u1ee3p. H\u00e3y th\u1eed danh m\u1ee5c kh\u00e1c ho\u1eb7c t\u00ecm l\u1ea1i sau."}</p> : null}
         </>
       )}
       <button type="button" className="market-history-trigger" onClick={() => setHistoryOpen(true)}>
