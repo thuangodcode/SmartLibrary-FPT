@@ -9,13 +9,18 @@
     "build:api": "dotnet build apps/api/SmartLibrary.slnx",
     "test:api": "dotnet test apps/api/SmartLibrary.slnx",
     "dev:web": "npm --prefix apps/web run dev",
-    "dev:mobile": "npm --prefix apps/mobile start",
+    "dev:mobile": "npm --prefix apps/mobile start --",
     "build:mobile": "npm --prefix apps/mobile run typecheck",
     "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\" \"npm run dev:mobile\"",
     "dev:lan": "concurrently \"npm run dev:api:lan\" \"npm run dev:web\" \"npm run dev:mobile\"",
     "demo:seed": "dotnet run --project tools/SmartLibrary.Demo -- .env",
     "demo:repair-auth": "dotnet run --project tools/SmartLibrary.Demo -- .env --repair-auth",
-    "demo:overdue": "dotnet run --project tools/SmartLibrary.Demo -- .env --overdue"
+    "demo:align": "dotnet run --project tools/SmartLibrary.Demo -- .env --align-workflow",
+    "demo:overdue": "dotnet run --project tools/SmartLibrary.Demo -- .env --overdue",
+    "demo:prepare-tests": "dotnet run --project tools/SmartLibrary.Demo -- --prepare-tests",
+    "demo:test-status": "dotnet run --project tools/SmartLibrary.Demo -- --test-status",
+    "demo:test-overdue": "dotnet run --project tools/SmartLibrary.Demo -- --test-overdue",
+    "test:session": "node --test apps/mobile/tests/session.test.cjs apps/web/tests/session-refresh.test.cjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

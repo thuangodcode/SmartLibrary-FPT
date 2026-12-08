@@ -41,7 +41,8 @@ public static class PolicyParameterRules
 
     private static readonly HashSet<string> FeeKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "overdue_fee_per_day", "damage_fee", "damaged_book_fee", "lost_book_fee", "lost_fee"
+        "overdue_fee_per_day", "damage_fee", "damaged_book_fee", "lost_book_fee", "lost_fee",
+        "external_borrow_fee", "external_renewal_fee"
     };
 
     public static string? Validate(
@@ -91,6 +92,8 @@ public static class PolicyParameterRules
             return ValidateInt(value, 0, MaxDays, "Số ngày cửa sổ gia hạn");
         if (HourKeys.Contains(key))
             return ValidateInt(value, MinHours, MaxHours, "Số giờ");
+        if (key.Equals("pickup_days_ahead", StringComparison.OrdinalIgnoreCase))
+            return ValidateInt(value, 1, 2, "Số ngày đặt lịch nhận trước tối đa");
         if (CountKeys.Contains(key))
             return ValidateInt(value, MinCount, MaxCount, "Số lượng");
         if (FeeKeys.Contains(key))

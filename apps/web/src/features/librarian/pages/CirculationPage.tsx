@@ -3,6 +3,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
+  ArrowLeft,
   BookOpen,
   Bookmark,
   BellRing,
@@ -20,9 +21,11 @@ import {
 } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
 import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
-import { useAuthStore } from '../../auth/store/useAuthStore';
+import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
 import {
   STATUS_LABELS,
   TABS,
@@ -71,6 +74,12 @@ interface DueReminderSettings {
 
 function dateOnly(value: Date): string {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+}
+
+function pickupLocalHour(value: string): number {
+  return Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23',
+  }).format(new Date(value)));
 }
 
 function dayStart(value: string | null | undefined): number | null {
@@ -355,8 +364,18 @@ function DebouncedSearchInput({
 }
 
 function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: CirculationStats | null; loading?: boolean }) {
+  const navigate = useNavigate();
   const current = TABS.find((item) => item.id === tab)!;
   const HeroIcon = TAB_ICONS[tab];
+  const statTargets: Record<CirculationTab, CirculationTab> = {
+    loans: 'loans',
+    return: 'return',
+    reservations: 'reservations',
+    overdue: 'overdue',
+    fines: 'fines',
+  };
+  const statLabels = ['Đang mượn', 'Đã trả', 'Quá hạn', 'Tổng phí đã thu'];
+  const openStat = (target: CirculationTab) => navigate(target === 'loans' ? `${tabPath(target)}?view=list` : tabPath(target));
   return (
     <>
       <nav className="circ-crumb" aria-label="Breadcrumb">
@@ -377,37 +396,43 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
         </div>
       </header>
       <section className="circ-stats" aria-label="Chỉ số mượn trả">
-        <article className="circ-stat circ-stat--borrow">
+        <article className="circ-stat circ-stat--borrow" role="link" tabIndex={0} aria-label={`${statLabels[0]}: mở danh sách mượn sách`} onClick={() => openStat(statTargets.loans)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.loans); } }}>
           <span><BookOpen size={18} /></span>
           <div>
             <small>Đang mượn</small>
-            <strong>{loading ? '—' : (stats?.borrowed ?? 0)}</strong>
+            <strong>{loading ? '—' : <>{stats?.borrowed ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
             <em>{stats ? formatDelta(stats.borrowedDelta) : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--return">
+        <article className="circ-stat circ-stat--return" role="link" tabIndex={0} aria-label={`${statLabels[1]}: mở trang trả sách`} onClick={() => openStat(statTargets.return)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.return); } }}>
           <span><RotateCcw size={18} /></span>
           <div>
             <small>Đã trả</small>
-            <strong>{loading ? '—' : (stats?.returned ?? 0)}</strong>
+            <strong>{loading ? '—' : <>{stats?.returned ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
             <em>{stats ? formatDelta(stats.returnedDelta) : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--overdue">
+        <article className="circ-stat circ-stat--overdue" role="link" tabIndex={0} aria-label={`${statLabels[2]}: mở danh sách quá hạn`} onClick={() => openStat(statTargets.overdue)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.overdue); } }}>
           <span><Clock3 size={18} /></span>
           <div>
             <small>Quá hạn</small>
-            <strong>{loading ? '—' : (stats?.overdue ?? 0)}</strong>
-            <em>{stats ? formatDelta(stats.overdueDelta) : 'Đang tải...'}</em>
+            <strong>{loading ? '—' : <>{stats?.overdue ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
+            <em>{stats ? (stats.overdueDelta === 0 ? 'Không đổi so với tuần trước' : formatDelta(stats.overdueDelta)) : 'Đang tải...'}</em>
           </div>
         </article>
-        <article className="circ-stat circ-stat--fine">
+        <article className="circ-stat circ-stat--fine" role="link" tabIndex={0} aria-label={`${statLabels[3]}: mở danh sách phí phạt`} onClick={() => openStat(statTargets.fines)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.fines); } }}>
           <span><Wallet size={18} /></span>
           <div>
-            <small>Tổng phí phạt</small>
-            <strong>{loading ? '—' : formatMoney(stats?.unpaidFines)}</strong>
-            <em>{stats ? formatDelta(stats.unpaidFinesDelta) : 'Đang tải...'}</em>
+            <small>Tổng phí đã thu</small>
+            <strong>{loading ? '—' : formatMoney(stats?.totalFines)}</strong>
+            <em>{stats ? formatDelta(stats.totalFinesDelta) : 'Đang tải...'}</em>
           </div>
+          {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown" aria-label="Chi tiết phí">
+            <div className="circ-fee-breakdown__heading">Chi tiết thu phí</div>
+            <div className="circ-fee-breakdown__row"><span>Phạt / bồi thường</span><strong>{formatMoney(stats.penalties.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.penalties.pending)}</b></small></div>
+            <div className="circ-fee-breakdown__row"><span>Phí dịch vụ</span><strong>{formatMoney(stats.serviceFees.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.serviceFees.pending)}</b></small></div>
+            <div className="circ-fee-breakdown__waived"><span>Đã miễn</span><strong>{formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</strong></div>
+          </div>}
         </article>
       </section>
     </>
@@ -496,16 +521,24 @@ function LoansView() {
   const [list, setList] = useState<LoanList | null>(null);
   const [pending, setPending] = useState<CirculationLoan[]>([]);
   const [pendingSearch, setPendingSearch] = useState('');
+  const [requestsPage, setRequestsPage] = useState(1);
+  const requestsPageSize = 10;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<CirculationLoan | null>(null);
-  const [loansView, setLoansView] = useState<'pending' | 'list' | 'due'>('pending');
+  const [rejecting, setRejecting] = useState<CirculationLoan | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [renewConfirm, setRenewConfirm] = useState(false);
+  const [loansView, setLoansView] = useState<'pending' | 'accepted' | 'list' | 'due'>(() => {
+    const requestedView = params.get('view');
+    return requestedView === 'accepted' || requestedView === 'list' || requestedView === 'due' ? requestedView : 'pending';
+  });
   const [dueLoans, setDueLoans] = useState<CirculationLoan[]>([]);
   const [dueLoading, setDueLoading] = useState(false);
   const [dueError, setDueError] = useState<string | null>(null);
   const [dueRange, setDueRange] = useState<Date[]>([]);
-  const [dueHorizon, setDueHorizon] = useState<7 | 14 | 30>(30);
-  const [reminderSettings, setReminderSettings] = useState<DueReminderSettings>({ isEnabled: false, reminderDays: 7, updatedAt: '' });
+  const [dueHorizon, setDueHorizon] = useState<4 | 2>(4);
+  const [reminderSettings, setReminderSettings] = useState<DueReminderSettings>({ isEnabled: false, reminderDays: 4, updatedAt: '' });
   const [reminderSaving, setReminderSaving] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -638,7 +671,7 @@ function LoansView() {
     if (!accessToken) return undefined;
     let active = true;
     const hub = new HubConnectionBuilder()
-      .withUrl(`${API_BASE_URL}/hubs/notifications`, { accessTokenFactory: () => accessToken })
+      .withUrl(`${API_BASE_URL}/hubs/notifications`, { accessTokenFactory: () => useAuthStore.getState().getAccessToken() })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();
@@ -648,7 +681,8 @@ function LoansView() {
     hub.onreconnected(() => {
       if (active) refreshRef.current();
     });
-    void hub.start().catch((caught: unknown) => {
+    void hub.start().catch(async (caught: unknown) => {
+      if (active && await recoverRealtimeSession(caught)) return;
       if (active) {
         const message = errorMessage(caught, 'Không kết nối được cập nhật mượn sách thời gian thực.');
         setError(message);
@@ -678,6 +712,14 @@ function LoansView() {
       showToast({ type: 'success', title: 'Thao tác thành công', message });
       await load();
       await loadDashboard();
+      setRejecting(null);
+      setRenewConfirm(false);
+      if (detail && url.endsWith('/renew')) {
+        const detailRes = await fetch(`${API_BASE_URL}/api/v1/circulation/loans/${detail.id}`, { headers });
+        const detailJson = await parseApiResponse<ApiResult<CirculationLoan>>(detailRes);
+        if (detailRes.ok && detailJson?.data) setDetail(detailJson.data);
+        else setDetail(null);
+      }
     } catch (err) {
       const message = errorMessage(err, 'Thao tác thất bại.');
       setError(message);
@@ -687,8 +729,11 @@ function LoansView() {
     }
   };
 
+  const pendingRequests = pending.filter((item) => item.status === 'Pending');
+  const acceptedRequests = pending.filter((item) => item.status === 'Approved');
+  const visibleRequests = loansView === 'accepted' ? acceptedRequests : pendingRequests;
   const pendingTerm = pendingSearch.trim().toLocaleLowerCase('vi');
-  const filteredPending = pending.filter((item) => [
+  const filteredRequests = visibleRequests.filter((item) => [
     item.readerName,
     item.readerEmail,
     item.studentId,
@@ -696,6 +741,8 @@ function LoansView() {
     item.barcode,
     item.code,
   ].some((value) => value?.toLocaleLowerCase('vi').includes(pendingTerm)));
+  const requestsPageCount = Math.max(1, Math.ceil(filteredRequests.length / requestsPageSize));
+  const visibleRequestRows = paginateItems(filteredRequests, Math.min(requestsPage, requestsPageCount), requestsPageSize);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const dueVisibleLoans = dueLoans.filter((loan) => {
@@ -704,7 +751,7 @@ function LoansView() {
     const daysRemaining = Math.ceil((dueDay - todayStart.getTime()) / 86_400_000);
     return daysRemaining >= 0 && (dueRange.length > 0 || daysRemaining <= dueHorizon);
   });
-  const dueMilestones = ([7, 14, 30] as const).map((days) => ({
+  const dueMilestones = ([4, 2] as const).map((days) => ({
     days,
     count: dueLoans.filter((loan) => {
       const dueDay = dayStart(loan.dueDate);
@@ -722,14 +769,15 @@ function LoansView() {
         label="Nội dung mượn sách"
         value={loansView}
         onChange={(value) => {
-          const nextView = value as 'pending' | 'list' | 'due';
+          const nextView = value as 'pending' | 'accepted' | 'list' | 'due';
           if (nextView === 'due') setDueLoading(true);
           setLoansView(nextView);
         }}
         tabs={[
-          { value: 'pending', label: 'Yêu cầu chờ xử lý', count: pending.length },
+          { value: 'pending', label: 'Yêu cầu chờ xử lý', count: pendingRequests.length },
+          { value: 'accepted', label: 'Đã tiếp nhận', count: acceptedRequests.length },
           { value: 'list', label: 'Danh sách mượn sách', count: list?.totalCount ?? 0 },
-          { value: 'due', label: 'Sắp đến hạn', count: dueLoans.length },
+          { value: 'due', label: 'Sắp đến hạn', count: dueLoans.filter((l) => { const d = dayStart(l.dueDate); if (!d) return false; const r = Math.ceil((d - todayStart.getTime()) / 86400000); return r >= 0 && r <= 4; }).length },
         ]}
       />
 
@@ -779,6 +827,8 @@ function LoansView() {
                 value={reminderSettings.reminderDays}
                 onChange={(event) => setReminderSettings((current) => ({ ...current, reminderDays: Number(event.target.value) }))}
               >
+                <option value={4}>4 ngày</option>
+                <option value={2}>2 ngày</option>
                 <option value={7}>7 ngày</option>
                 <option value={14}>14 ngày</option>
               </select>
@@ -833,9 +883,9 @@ function LoansView() {
                       </div>
                       <div className={`circ-due-row__date${daysLeft <= 3 ? ' is-soon' : ''}`}>
                         <span>{daysLeft === 0 ? 'Đến hạn hôm nay' : `Còn ${daysLeft} ngày`}</span>
-                        <strong>{formatDate(loan.dueDate)}</strong>
+                        <strong>{formatDateTime(loan.dueDate)}</strong>
                       </div>
-                      <button type="button" className="circ-btn" onClick={() => setDetail(loan)}>
+                      <button type="button" className="circ-btn" onClick={() => { setDetail(loan); setRenewConfirm(false); }}>
                         <Eye size={14} /> Xem phiếu
                       </button>
                     </article>
@@ -845,16 +895,16 @@ function LoansView() {
             )}
           </div>
         </section>
-      ) : loansView === 'pending' ? (
-      <section className="circ-card circ-pending-card" id="circ-panel-pending" role="tabpanel" aria-labelledby="circ-tab-pending" tabIndex={0}>
+      ) : loansView === 'pending' || loansView === 'accepted' ? (
+      <section className="circ-card circ-pending-card" id={`circ-panel-${loansView}`} role="tabpanel" aria-labelledby={`circ-tab-${loansView}`} tabIndex={0}>
         <div className="circ-card-head">
           <div>
-            <h2>Yêu cầu chờ xử lý</h2>
-            <p className="circ-card-subtitle">Tiếp nhận yêu cầu và xác nhận giao sách tại quầy.</p>
+            <h2>{loansView === 'accepted' ? 'Đã tiếp nhận' : 'Yêu cầu chờ xử lý'}</h2>
+            <p className="circ-card-subtitle">{loansView === 'accepted' ? 'Các yêu cầu đã được thủ thư tiếp nhận, chờ giao sách tại quầy.' : 'Tiếp nhận yêu cầu và xác nhận giao sách tại quầy.'}</p>
           </div>
           <div className="circ-pending-tools">
-            <span className="circ-count">{filteredPending.length} / {pending.length} yêu cầu</span>
-            <Link className="circ-btn circ-btn--primary" to="/librarian/circulation/direct-borrow">Mượn tại quầy</Link>
+            <span className="circ-count">{filteredRequests.length} / {visibleRequests.length} yêu cầu</span>
+            {loansView === 'pending' && <Link className="circ-btn circ-btn--primary" to="/librarian/circulation/direct-borrow">Mượn tại quầy</Link>}
           </div>
         </div>
         <div className="circ-pending-search">
@@ -863,10 +913,10 @@ function LoansView() {
             onSearch={setPendingSearch}
           />
         </div>
-        {loading && !pending.length ? (
+        {loading && !visibleRequests.length ? (
           <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải yêu cầu...</p>
-        ) : !filteredPending.length ? (
-          <p className="circ-empty">{pendingSearch.trim() ? 'Không tìm thấy yêu cầu phù hợp.' : 'Không có yêu cầu chờ xử lý.'}</p>
+        ) : !filteredRequests.length ? (
+          <p className="circ-empty">{pendingSearch.trim() ? 'Không tìm thấy yêu cầu phù hợp.' : loansView === 'accepted' ? 'Chưa có yêu cầu nào được tiếp nhận.' : 'Không có yêu cầu chờ xử lý.'}</p>
         ) : (
           <div className="circ-table-wrap circ-request-table-wrap">
             <table className="circ-table circ-request-table">
@@ -881,7 +931,7 @@ function LoansView() {
                 </tr>
               </thead>
               <tbody>
-                {filteredPending.map((item) => (
+                {visibleRequestRows.map((item) => (
                   <tr key={item.id}>
                     <td>
                       <span className="circ-reader">
@@ -896,7 +946,18 @@ function LoansView() {
                       <strong>{item.bookTitle}</strong>
                       <small>Mã bản sao: {item.barcode}</small>
                     </td>
-                    <td>{formatDateTime(item.pickupAt)}</td>
+                    <td>
+                      {item.pickupAt ? (
+                        <>
+                          <span className="pickup-session-badge">
+                            {pickupLocalHour(item.pickupAt) < 12 ? 'Sáng (08:00 – 12:00)' : 'Chiều (13:00 – 17:00)'}
+                          </span>
+                          <div style={{ marginTop: '2px', fontSize: '11px', color: '#64748b' }}>
+                            {formatDate(item.pickupAt)}
+                          </div>
+                        </>
+                      ) : '—'}
+                    </td>
                     <td>
                       {item.status === 'Approved' ? (
                         <span className="circ-request-accepted-info">
@@ -917,13 +978,14 @@ function LoansView() {
                         ) : (
                           <button type="button" className="circ-btn circ-btn--primary" disabled={busy} onClick={() => void post(`/api/v1/circulation/loans/${item.id}/checkout`)}>Giao sách</button>
                         )}
-                        <button type="button" className="circ-btn circ-btn--quiet" disabled={busy} onClick={() => void post(`/api/v1/circulation/loans/${item.id}/reject`)}>Từ chối</button>
+                        <button type="button" className="circ-btn circ-btn--quiet" disabled={busy} onClick={() => { setRejecting(item); setRejectReason(''); }}>Từ chối</button>
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            <TablePagination page={requestsPage} pageSize={requestsPageSize} totalItems={filteredRequests.length} onPageChange={setRequestsPage} label="yêu cầu" />
           </div>
         )}
       </section>
@@ -962,7 +1024,7 @@ function LoansView() {
                       <tr key={loan.id}>
                         <td>{loan.code}</td>
                         <td>{formatDate(loan.borrowDate)}</td>
-                        <td>{formatDate(loan.dueDate)}</td>
+                        <td>{formatDateTime(loan.dueDate)}</td>
                         <td>
                           <span className="circ-reader">
                             <span className="circ-avatar">{initials(loan.readerName)}</span>
@@ -977,7 +1039,7 @@ function LoansView() {
                         </td>
                         <td>
                           <div className="circ-actions">
-                            <button type="button" className="circ-btn" onClick={() => setDetail(loan)}><Eye size={14} /> Xem</button>
+                            <button type="button" className="circ-btn" onClick={() => { setDetail(loan); setRenewConfirm(false); }}><Eye size={14} /> Xem</button>
                           </div>
                         </td>
                       </tr>
@@ -1006,6 +1068,23 @@ function LoansView() {
         </div>
       </div>}
 
+      {rejecting && (
+        <div className="circ-modal">
+          <section className="circ-card circ-loan-detail-modal" role="dialog" aria-modal="true" aria-labelledby="reject-loan-title">
+            <h2 id="reject-loan-title">Từ chối yêu cầu mượn</h2>
+            <p>{rejecting.bookTitle} · {rejecting.readerName}</p>
+            <label className="circ-field">Lý do từ chối
+              <textarea autoFocus maxLength={2000} rows={4} value={rejectReason} onChange={event => setRejectReason(event.target.value)} placeholder="Lý do này sẽ được gửi cho độc giả." disabled={busy} />
+            </label>
+            {error && <p role="alert" className="circ-alert">{error}</p>}
+            <div className="circ-actions">
+              <button type="button" className="circ-btn" disabled={busy} onClick={() => setRejecting(null)}>Quay lại</button>
+              <button type="button" className="circ-btn circ-btn--primary" disabled={busy || !rejectReason.trim()} onClick={() => void post(`/api/v1/circulation/loans/${rejecting.id}/reject`, { notes: rejectReason.trim() })}>{busy ? 'Đang xử lý...' : 'Xác nhận từ chối'}</button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {detail && (
         <div className="circ-modal" role="presentation" onClick={() => setDetail(null)}>
           <section className="circ-card circ-loan-detail-modal" role="dialog" aria-modal="true" aria-labelledby="loan-detail-title" onClick={(event) => event.stopPropagation()}>
@@ -1029,11 +1108,20 @@ function LoansView() {
             <div className="circ-loan-detail-grid">
               <div><span>Độc giả</span><strong>{detail.readerName}</strong></div>
               <div><span>Email</span><strong>{detail.readerEmail || 'Chưa có email'}</strong></div>
-              <div><span>Ngày mượn</span><strong>{formatDate(detail.borrowDate)}</strong></div>
-              <div><span>Hạn trả</span><strong>{formatDate(detail.dueDate)}</strong></div>
+              <div><span>Phiếu mượn</span><strong>{STATUS_LABELS[detail.displayStatus] || detail.status}</strong></div>
+              <div><span>Bản sao hiện tại</span><strong>{({ LightDamaged: 'Hư nhẹ · còn sử dụng được', Damaged: 'Hư hỏng · chưa đủ điều kiện sử dụng', Lost: 'Thất lạc · chưa tìm thấy', New: 'Mới', Good: 'Tốt', Fair: 'Cũ, còn sử dụng được' } as Record<string, string>)[detail.copyCondition || ''] || 'Chưa xác định'}</strong></div>
+              <div><span>Khoản phí</span><strong>{detail.hasOpenFine ? 'Còn khoản chưa thanh toán' : detail.hasFine ? 'Đã thanh toán hoặc miễn' : 'Chưa lập khoản phí'}</strong></div>
+              <div><span>Ngày mượn</span><strong>{formatDateTime(detail.borrowDate)}</strong></div>
+              <div><span>Hạn trả</span><strong>{formatDateTime(detail.dueDate)}</strong></div>
+              {detail.returnDate && <div><span>Ngày ghi nhận trả</span><strong>{formatDateTime(detail.returnDate)}</strong></div>}
+              <div><span>Số lần gia hạn</span><strong>{detail.renewalCount ?? 0}</strong></div>
             </div>
+            {['Borrowed', 'Overdue'].includes(detail.status) && detail.canRenew === false && detail.renewalUnavailableReason && <p className="circ-hint">{detail.renewalUnavailableReason}</p>}
+            {renewConfirm && <div className="circ-alert" role="status"><p>Gia hạn “{detail.bookTitle}” cho {detail.readerName}? Hệ thống sẽ kiểm tra lại chính sách khi xác nhận.</p><button type="button" className="circ-btn circ-btn--primary" disabled={busy} onClick={() => void post(`/api/v1/circulation/loans/${detail.id}/renew`)}>{busy ? 'Đang gia hạn...' : 'Xác nhận gia hạn'}</button><button type="button" className="circ-btn" disabled={busy} onClick={() => setRenewConfirm(false)}>Quay lại</button></div>}
+            {error && <p role="alert" className="circ-alert">{error}</p>}
             <div className="circ-loan-detail-actions">
-              {detail.displayStatus !== 'Returned' && (
+              {detail.canRenew && ['Borrowed', 'Overdue'].includes(detail.status) && !renewConfirm && <button type="button" className="circ-btn" disabled={busy} onClick={() => setRenewConfirm(true)}><RefreshCw size={16} /> Gia hạn</button>}
+              {['Borrowed', 'Overdue'].includes(detail.status) && (
                 <Link className="circ-btn circ-btn--primary" to={`${tabPath('return')}?barcode=${encodeURIComponent(detail.barcode)}`}>Trả sách</Link>
               )}
               <button type="button" className="circ-btn" onClick={() => setDetail(null)}>Đóng</button>
@@ -1204,6 +1292,8 @@ function ReturnView() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
   const [activity, setActivity] = useState<CirculationActivity[]>([]);
+  const [activityPage, setActivityPage] = useState(1);
+  const activityPageSize = 10;
   const [selectedReader, setSelectedReader] = useState<ReservationOption | null>(null);
   const [readerSearch, setReaderSearch] = useState('');
   const [activeLoans, setActiveLoans] = useState<CirculationLoan[]>([]);
@@ -1211,10 +1301,12 @@ function ReturnView() {
   const [loansError, setLoansError] = useState<string | null>(null);
   const [conditions, setConditions] = useState<Record<string, string>>({});
   const [returningBarcode, setReturningBarcode] = useState<string | null>(null);
-  const [returnMode, setReturnMode] = useState<'reader' | 'barcode' | 'activity'>(params.get('barcode') ? 'barcode' : 'reader');
+  const [returnMode, setReturnMode] = useState<'reader' | 'barcode' | 'activity'>(params.get('barcode') || params.get('mode') === 'barcode' ? 'barcode' : 'reader');
   const [defaultCondition, setDefaultCondition] = useState('Good');
   const [manualBarcode, setManualBarcode] = useState(params.get('barcode') ?? '');
   const [manualCondition, setManualCondition] = useState('Good');
+  const [manualPaidNow, setManualPaidNow] = useState(false);
+  const [paidNowState, setPaidNowState] = useState<Record<string, boolean>>({});
   const [returnNotes, setReturnNotes] = useState<Record<string, string>>({});
   const [manualNotes, setManualNotes] = useState('');
   const [message, setMessage] = useState<string | null>(null);
@@ -1275,7 +1367,7 @@ function ReturnView() {
     setLoansError(null);
   };
 
-  const returnBook = async (barcode: string, condition: string, notes: string, loanId?: string) => {
+  const returnBook = async (barcode: string, condition: string, notes: string, loanId?: string, paidNow = false) => {
     if (['Damaged', 'Lost'].includes(condition) && !notes.trim()) {
       showToast({ type: 'error', title: 'Thiếu mô tả tình trạng', message: 'Ghi rõ hư hỏng hoặc lý do thất lạc trước khi nhận trả.' });
       return;
@@ -1288,7 +1380,7 @@ function ReturnView() {
       const res = await fetch(`${API_BASE_URL}/api/v1/circulation/return`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ barcode, condition, notes: notes.trim(), loanId }),
+        body: JSON.stringify({ barcode, condition, notes: notes.trim(), loanId, paidNow: paidNow && !['Damaged', 'Lost'].includes(condition) }),
       });
       const json = await parseApiResponse<ApiResult<ReturnResult>>(res);
       if (!res.ok || !json?.success) throw new Error(json?.error || 'Thao tác trả sách thất bại.');
@@ -1304,7 +1396,7 @@ function ReturnView() {
       if (selectedReader) {
         await fetchReaderLoans(selectedReader.id);
       }
-      setManualBarcode(''); setManualNotes('');
+      setManualBarcode(''); setManualNotes(''); setManualPaidNow(false);
     } catch (err) {
       const msg = errorMessage(err, 'Thao tác trả sách thất bại.');
       setError(msg);
@@ -1349,7 +1441,7 @@ function ReturnView() {
             <table className="circ-table">
               <thead><tr><th>Thời gian</th><th>Loại</th><th>Mã vạch</th><th>Độc giả</th></tr></thead>
               <tbody>
-                {activity.map((item) => (
+                {paginateItems(activity, activityPage, activityPageSize).map((item) => (
                   <tr key={item.id}>
                     <td>{formatDateTime(item.at)}</td>
                     <td><span className={`circ-badge is-${item.kind.toLowerCase()}`}>{item.kind === 'Returned' ? 'Trả' : 'Mượn'}</span></td>
@@ -1359,6 +1451,7 @@ function ReturnView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={activityPage} pageSize={activityPageSize} totalItems={activity.length} onPageChange={setActivityPage} label="giao dịch" />
           </div>
         )}
       </section>
@@ -1464,7 +1557,7 @@ function ReturnView() {
                             <div className="circ-loan-card-meta">
                               <span>Mã vạch: <strong>{loan.barcode}</strong></span>
                               <span>Mượn: {formatDate(loan.borrowDate)}</span>
-                              <span>Hạn trả: <strong>{formatDate(loan.dueDate)}</strong></span>
+                              <span>Hạn trả: <strong>{formatDateTime(loan.dueDate)}</strong></span>
                             </div>
                             <div className="circ-loan-card-status">
                               <span className={`circ-badge is-${loan.status.toLowerCase()}`}>
@@ -1484,7 +1577,7 @@ function ReturnView() {
                                 disabled={busy}
                                 onChange={(e) => setConditions((prev) => ({ ...prev, [loan.id]: e.target.value }))}
                               >
-                                <option value="Good">Bình thường</option>
+                                <option value="Good">Bình thường (Đạt tiêu chuẩn)</option>
                                 {loan.copyCondition === 'LightDamaged' && <option value="LightDamaged">Hư nhẹ đã xác minh, không có hư hỏng mới</option>}
                                 <option value="Fair">Hơi cũ</option>
                                 <option value="Damaged">Hư hỏng</option>
@@ -1492,11 +1585,20 @@ function ReturnView() {
                               </select>
                             </label>
                             <label className="circ-field">Mô tả tình trạng / ghi chú<textarea rows={2} maxLength={2000} disabled={busy} value={returnNotes[loan.id] || ''} onChange={event => setReturnNotes(previous => ({ ...previous, [loan.id]: event.target.value }))} placeholder={['Damaged', 'Lost'].includes(cond) ? 'Bắt buộc: mô tả hư hỏng hoặc lý do thất lạc' : 'Ghi chú nhận trả (nếu có)'} /></label>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.825rem', color: '#4b5563', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                disabled={busy || ['Damaged', 'Lost'].includes(cond)}
+                                checked={!['Damaged', 'Lost'].includes(cond) && (paidNowState[loan.id] ?? false)}
+                                onChange={(e) => setPaidNowState(prev => ({ ...prev, [loan.id]: e.target.checked }))}
+                              />
+                              <span>Tôi đã nhận tiền mặt cho phí quá hạn (không gồm bồi thường)</span>
+                            </label>
                             <button
                               type="button"
                               className="circ-btn circ-btn--primary"
                               disabled={busy}
-                              onClick={() => void returnBook(loan.barcode, cond, returnNotes[loan.id] || '', loan.id)}
+                              onClick={() => void returnBook(loan.barcode, cond, returnNotes[loan.id] || '', loan.id, paidNowState[loan.id] ?? false)}
                             >
                               {isProcessing ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
                               {isProcessing ? 'Đang ghi nhận...' : 'Ghi nhận trả sách'}
@@ -1516,7 +1618,7 @@ function ReturnView() {
             className="circ-barcode-return-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (manualBarcode.trim()) void returnBook(manualBarcode.trim(), manualCondition, manualNotes);
+              if (manualBarcode.trim()) void returnBook(manualBarcode.trim(), manualCondition, manualNotes, undefined, manualPaidNow);
             }}
           >
             <div className="circ-return-reader-grid">
@@ -1552,6 +1654,15 @@ function ReturnView() {
             </div>
 
             <label className="circ-field">Mô tả tình trạng / ghi chú<textarea rows={3} maxLength={2000} value={manualNotes} onChange={event => setManualNotes(event.target.value)} placeholder="Bắt buộc khi báo hỏng hoặc thất lạc" /></label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', cursor: 'pointer', marginBottom: '1rem' }}>
+              <input
+                type="checkbox"
+                disabled={busy || ['Damaged', 'Lost'].includes(manualCondition)}
+                checked={!['Damaged', 'Lost'].includes(manualCondition) && manualPaidNow}
+                onChange={(e) => setManualPaidNow(e.target.checked)}
+              />
+              <span>Tôi đã nhận tiền mặt cho phí quá hạn (không gồm bồi thường)</span>
+            </label>
             <div className="circ-return-actions-row">
               <button
                 type="submit"
@@ -1814,6 +1925,9 @@ function OverdueView() {
   const [overdueDates, setOverdueDates] = useState<Date[]>([]);
   const [incidentDates, setIncidentDates] = useState<Date[]>([]);
   const [overdueView, setOverdueView] = useState<'overdue' | 'incidents'>('overdue');
+  const [overduePage, setOverduePage] = useState(1);
+  const [incidentsPage, setIncidentsPage] = useState(1);
+  const overduePageSize = 10;
 
   const inDateRange = (value: string | null | undefined, dates: Date[]) => {
     if (!dates.length) return true;
@@ -1835,6 +1949,8 @@ function OverdueView() {
   });
   const visibleIncidents = incidents.filter((item) =>
     (incidentStatus === 'All' || item.status === incidentStatus) && inDateRange(item.createdAt, incidentDates));
+  const overduePageCount = Math.max(1, Math.ceil(visibleOverdue.length / overduePageSize));
+  const incidentsPageCount = Math.max(1, Math.ceil(visibleIncidents.length / overduePageSize));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1929,11 +2045,11 @@ function OverdueView() {
                 </tr>
               </thead>
               <tbody>
-                {visibleOverdue.map((loan) => (
+                {paginateItems(visibleOverdue, Math.min(overduePage, overduePageCount), overduePageSize).map((loan) => (
                   <tr key={loan.id}>
                     <td>{loan.readerName}</td>
                     <td>{loan.barcode} · {loan.bookTitle}</td>
-                    <td>{formatDate(loan.dueDate)}</td>
+                    <td>{formatDateTime(loan.dueDate)}</td>
                     <td><span className="circ-badge is-overdue">{loan.overdueDays} ngày</span></td>
                     <td>{loan.suggestedFine ? formatMoney(loan.suggestedFine) : 'Chưa có mức phạt trong chính sách'}</td>
                     <td>
@@ -1953,6 +2069,7 @@ function OverdueView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={overduePage} pageSize={overduePageSize} totalItems={visibleOverdue.length} onPageChange={setOverduePage} label="phiếu quá hạn" />
           </div>
         )}
       </section>
@@ -1961,7 +2078,7 @@ function OverdueView() {
         <div className="circ-card-head"><div><h2>Hư hỏng & thất lạc</h2><p>Đối chiếu hồ sơ và xử lý bồi thường theo chính sách thư viện.</p></div></div>
         <div className="circ-toolbar circ-overdue-filters">
           <select aria-label="Lọc trạng thái hồ sơ sự cố" value={incidentStatus} onChange={(event) => setIncidentStatus(event.target.value)}>
-            <option value="All">Tất cả trạng thái</option><option value="PendingReview">Chờ xác minh</option><option value="CompensationPending">Chờ thanh toán</option><option value="Resolved">Đã xử lý</option><option value="Rejected">Đã từ chối</option>
+            <option value="All">Tất cả trạng thái</option><option value="PendingReview">Chờ xác minh</option><option value="CompensationPending">Chờ thanh toán</option><option value="Resolved">Đã hoàn tất trách nhiệm bồi thường</option><option value="Rejected">Đã từ chối</option>
           </select>
           <AnimatedCalendar mode="range" value={incidentDates} onChange={setIncidentDates} placeholder="Lọc theo ngày tạo hồ sơ" ariaLabel="Lọc sự cố theo ngày tạo" />
           {incidentDates.length > 0 && <button type="button" className="circ-btn" onClick={() => setIncidentDates([])}>Xóa ngày lọc</button>}
@@ -1972,10 +2089,10 @@ function OverdueView() {
           <p className="circ-error" role="alert">Không thể tải hồ sơ sự cố. Hãy bấm “Làm mới” để thử lại.</p>
         ) : !visibleIncidents.length ? <p className="circ-empty">Không có hồ sơ phù hợp bộ lọc.</p> : (
           <div className="circ-table-wrap"><table className="circ-table"><thead><tr><th>Ngày tạo</th><th>Độc giả</th><th>Sách / mã vạch</th><th>Loại sự cố</th><th>Trạng thái</th><th>Số tiền</th><th>Thao tác</th></tr></thead><tbody>
-          {visibleIncidents.map((item) => (
+          {paginateItems(visibleIncidents, Math.min(incidentsPage, incidentsPageCount), overduePageSize).map((item) => (
             <tr key={item.id}><td>{formatDate(item.createdAt)}</td><td>{item.readerName}</td><td>{item.bookTitle}<small>{item.barcode}</small></td><td>{STATUS_LABELS[item.kind] ?? item.kind}{item.severity !== 'Unknown' ? ` · ${STATUS_LABELS[item.severity] ?? item.severity}` : ''}</td><td><span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span></td><td>{item.totalAmount > 0 ? formatMoney(item.totalAmount) : 'Chưa xác định'}</td><td><Link className="circ-btn" to={`/librarian/circulation/incidents/${item.id}`}>Xem chi tiết</Link></td></tr>
           ))}
-          </tbody></table></div>
+          </tbody></table><TablePagination page={incidentsPage} pageSize={overduePageSize} totalItems={visibleIncidents.length} onPageChange={setIncidentsPage} label="hồ sơ" /></div>
         )}
       </section>
       )}
@@ -2083,9 +2200,21 @@ export function CirculationIncidentDetailPage() {
     <section className="circ-page circ-page--overdue">
       <Chrome tab="overdue" stats={stats} loading={false} />
       <div className="circ-incident-detail-card circ-card">
-        <div className="circ-card-head"><div><span className="circ-eyebrow">HỒ SƠ TRẢ SÁCH CẦN XÁC MINH</span><h2>{item.bookTitle}</h2><p>{item.barcode} · {item.readerName}</p></div><span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span></div>
+        <div className="circ-card-head">
+          <div>
+            <span className="circ-eyebrow">HỒ SƠ TRẢ SÁCH CẦN XÁC MINH</span>
+            <h2>{item.bookTitle}</h2>
+            <p>{item.barcode} · {item.readerName}</p>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <span className={`circ-badge is-${item.status.toLowerCase()}`}>{STATUS_LABELS[item.status] ?? item.status}</span>
+            <Link className="circ-btn" to="/librarian/circulation/overdue">
+              <ArrowLeft size={15} /> Quay lại danh sách
+            </Link>
+          </div>
+        </div>
         <dl className="circ-incident-detail-grid">
-          <div><dt>Loại sự cố</dt><dd>{STATUS_LABELS[item.kind] ?? item.kind}</dd></div>
+          <div><dt>Phiếu mượn</dt><dd>{STATUS_LABELS[item.loanStatus] || item.loanStatus}</dd></div><div><dt>Loại sự cố</dt><dd>{STATUS_LABELS[item.kind] ?? item.kind}</dd></div>
           <div><dt>Ngày ghi nhận</dt><dd>{formatDateTime(item.createdAt)}</dd></div>
           <div><dt>Ngày quá hạn</dt><dd>{item.overdueDays > 0 ? `${item.overdueDays} ngày` : 'Không quá hạn'}</dd></div>
           <div><dt>Phí quá hạn dự kiến lập thêm</dt><dd>{item.hasRecordedOverdueFine ? 'Đã có khoản phí trên phiếu; không lập trùng' : formatMoney(item.suggestedOverdueFine)}</dd></div>
@@ -2095,16 +2224,40 @@ export function CirculationIncidentDetailPage() {
         {item.description && <p className="circ-incident-detail-note">{item.description}</p>}
         <p className="circ-hint">Tình trạng bản sao hiện tại: {({ LightDamaged: 'Hư nhẹ — còn sử dụng được', Damaged: 'Hư hỏng — chặn xếp kệ', Lost: 'Thất lạc', Good: 'Tốt', Fair: 'Cũ, còn sử dụng được', New: 'Mới' } as Record<string, string>)[item.copyCondition] || item.copyCondition}. Thanh toán phí không tự phục hồi sách hư nặng.</p>
         {pending ? <div className="circ-incident-detail-form">
-          {item.kind === 'Lost' ? <div className="circ-field"><span>Mức độ</span><div className="circ-incident-fixed-field">Thất lạc · bồi thường theo giá trị sách</div></div> : <label className="circ-field">Mức độ hư hỏng<select value={severity} onChange={(event) => setSeverity(event.target.value)}><option value="" disabled>Chọn mức độ sau khi kiểm tra</option><option value="Light">Hư hỏng nhẹ</option><option value="Severe">Hư hỏng nặng</option></select></label>}
+          {item.kind === 'Lost' ? <div className="circ-field"><span>Mức độ</span><div className="circ-incident-fixed-field">Thất lạc · bồi thường theo mức cố định của thư viện</div></div> : <label className="circ-field">Mức độ hư hỏng<select value={severity} onChange={(event) => setSeverity(event.target.value)}><option value="" disabled>Chọn mức độ sau khi kiểm tra</option><option value="Light">Hư hỏng nhẹ</option><option value="Severe">Hư hỏng nặng</option></select></label>}
           <p className="circ-hint">{!severity ? 'Chọn mức độ theo kết quả kiểm tra thực tế.' : severity === 'Light' ? 'Hư nhẹ: cho phép xếp kệ sau xác minh, không chờ đóng phí.' : 'Hư nặng / mất: chặn xếp kệ đến khi kiểm tra phục hồi riêng.'}</p>
           {item.loanStatus !== 'Returned' && <p className="circ-error">Cần ghi nhận trả / thất lạc trên phiếu trước khi xác nhận mức độ.</p>}
           <label className="circ-check"><input type="checkbox" checked={restoreCopy} disabled={busy || item.loanStatus !== 'Returned'} onChange={event => setRestoreCopy(event.target.checked)} /> Khi từ chối hồ sơ: đã kiểm tra sách, đủ điều kiện sử dụng lại</label>
           {restoreCopy && conditionSelect}
-          <p className="circ-hint">Mức bồi thường theo chính sách: {amount > 0 ? formatMoney(amount) : 'Chưa cấu hình'}{applyOverdue && item.suggestedOverdueFine ? ` · Phí quá hạn ${formatMoney(item.suggestedOverdueFine)}` : ''}</p>
+          <p className="circ-hint">Bồi thường cố định theo chính sách: {amount > 0 ? formatMoney(amount) : 'Chưa cấu hình'}{applyOverdue && item.suggestedOverdueFine ? ` · Phí quá hạn ${formatMoney(item.suggestedOverdueFine)}` : ''}</p>
           {item.suggestedOverdueFine && item.suggestedOverdueFine > 0 && <label className="circ-check"><input type="checkbox" checked={applyOverdue} onChange={(event) => setApplyOverdue(event.target.checked)} /> Cộng phí quá hạn {formatMoney(item.suggestedOverdueFine)}</label>}
           <label className="circ-field">Ghi chú xác minh<textarea rows={4} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Ghi nhận kết quả đối chiếu sách và phiếu mượn..." /></label>
           <div className="circ-actions"><button type="button" className="circ-btn circ-btn--primary" disabled={busy || amount <= 0 || !notes.trim() || item.loanStatus !== 'Returned'} onClick={() => void confirm()}>{busy ? 'Đang xác nhận...' : 'Xác nhận hồ sơ'}</button><button type="button" className="circ-btn" disabled={busy || !notes.trim()} onClick={() => void reject()}>Từ chối / tìm thấy sách</button><Link className="circ-btn" to={tabPath('overdue')}>Quay lại danh sách</Link></div>
-        </div> : <><div className="circ-incident-detail-note">Hồ sơ đã được xử lý. {item.totalAmount > 0 && <>Khoản phí liên quan: <Link to={tabPath('fines')}>xem danh sách phí phạt</Link>.</>}</div>{item.canRestoreCopy && <div className="circ-incident-detail-form"><h3>Đã sửa / tìm thấy sách — kiểm tra lại</h3>{conditionSelect}<label className="circ-field">Kết quả kiểm tra<textarea rows={3} maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} placeholder="Mô tả sửa chữa hoặc việc tìm thấy và kiểm tra sách" /></label><button type="button" className="circ-btn circ-btn--primary" disabled={busy || !notes.trim()} onClick={() => void restore()}>Xác nhận đủ điều kiện sử dụng</button></div>}</>}
+        </div> : (
+          <>
+            <div className="circ-incident-detail-note">
+              Trách nhiệm bồi thường: {STATUS_LABELS[item.status] || item.status}. {item.totalAmount > 0 && <>Khoản phí liên quan: <Link to={tabPath('fines')}>xem danh sách phí phạt</Link>.</>}
+            </div>
+            {item.canRestoreCopy && (
+              <div className="circ-incident-detail-form">
+                <h3>Đã sửa / tìm thấy sách — kiểm tra lại</h3>
+                {conditionSelect}
+                <label className="circ-field">
+                  Kết quả kiểm tra
+                  <textarea rows={3} maxLength={2000} value={notes} onChange={event => setNotes(event.target.value)} placeholder="Mô tả sửa chữa hoặc việc tìm thấy và kiểm tra sách" />
+                </label>
+                <button type="button" className="circ-btn circ-btn--primary" disabled={busy || !notes.trim()} onClick={() => void restore()}>
+                  Xác nhận đủ điều kiện sử dụng
+                </button>
+              </div>
+            )}
+            <div className="circ-actions" style={{ marginTop: '1.25rem' }}>
+              <Link className="circ-btn" to="/librarian/circulation/overdue">
+                <ArrowLeft size={15} /> Quay lại danh sách
+              </Link>
+            </div>
+          </>
+        )}
       </div>
     </section>
   );
@@ -2115,7 +2268,10 @@ function FinesView() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
   const [items, setItems] = useState<CirculationFine[]>([]);
+  const [finePage, setFinePage] = useState(1);
+  const finePageSize = 10;
   const [status, setStatus] = useState('All');
+  const [feeType, setFeeType] = useState('All');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -2133,12 +2289,14 @@ function FinesView() {
     const timer = window.setTimeout(() => setSearch(searchInput), 400);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+  const finePageCount = Math.max(1, Math.ceil(items.length / finePageSize));
 
   const load = useCallback(async (quiet = false, includePaidDuringCheckout = false) => {
     if (!quiet) setLoading(true);
     try {
       const query = new URLSearchParams();
       if (search.trim()) query.set('search', search.trim());
+      if (feeType !== 'All') query.set('feeType', feeType);
       if (status !== 'All' && !(includePaidDuringCheckout && status === 'Pending')) {
         query.set('status', status);
       }
@@ -2154,7 +2312,7 @@ function FinesView() {
     } finally {
       if (!quiet) setLoading(false);
     }
-  }, [headers, search, showToast, status]);
+  }, [headers, search, showToast, status, feeType]);
 
   useEffect(() => { void Promise.resolve().then(() => load()); }, [load]);
 
@@ -2250,19 +2408,23 @@ function FinesView() {
       {message && <p className="circ-banner is-ok">{message}</p>}
       {error && <p className="circ-banner is-err">{error}</p>}
       <WorkflowTabs
-        label="Lọc danh sách phí phạt"
+        label="Lọc trạng thái khoản phí"
         value={status}
         onChange={setStatus}
         tabs={[
           { value: 'All', label: 'Tất cả' },
           { value: 'Pending', label: 'Chưa thanh toán' },
           { value: 'Paid', label: 'Đã thanh toán' },
+          { value: 'Waived', label: 'Được miễn' },
         ]}
       />
       <div className="circ-card" id={`circ-panel-${status}`} role="tabpanel" aria-labelledby={`circ-tab-${status}`} tabIndex={0}>
         <div className="circ-card-head">
-          <h2>Danh sách phí phạt</h2>
+          <h2>Danh sách khoản phí</h2>
           <div className="circ-toolbar">
+            <label>Loại khoản phí <select aria-label="Loại khoản phí" value={feeType} onChange={event => setFeeType(event.target.value)}>
+              <option value="All">Tất cả</option><option value="Penalty">Phạt / bồi thường</option><option value="ServiceFee">Phí dịch vụ</option>
+            </select></label>
             <input value={searchInput} placeholder="Tìm độc giả, mã vạch, sách..." onChange={(e) => setSearchInput(e.target.value)} />
             <button
               type="button"
@@ -2275,9 +2437,10 @@ function FinesView() {
             </button>
           </div>
         </div>
+        <p className="circ-hint">Danh sách hiển thị tối đa 100 khoản gần nhất theo bộ lọc; thống kê phía trên tính toàn bộ khoản phí.</p>
         {loading ? (
           <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải danh sách phí phạt...</p>
-        ) : !items.length ? <p className="circ-empty">Chưa có khoản phạt.</p> : (
+        ) : !items.length ? <p className="circ-empty">Chưa có khoản phí.</p> : (
           <div className="circ-table-wrap">
             <table className="circ-table">
               <thead>
@@ -2286,12 +2449,12 @@ function FinesView() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((fine) => (
+                {paginateItems(items, Math.min(finePage, finePageCount), finePageSize).map((fine) => (
                   <tr key={fine.id}>
                     <td>{fine.code}</td>
                     <td>{fine.readerName}</td>
                     <td>{fine.barcode} · {fine.bookTitle}</td>
-                    <td>{fine.reason}</td>
+                    <td>{fine.reason}<small className="circ-payment-reference">{fine.feeType === 'ServiceFee' ? 'Phí dịch vụ' : 'Phạt / bồi thường'}</small></td>
                     <td>{formatMoney(fine.amount)}</td>
                     <td>{formatDate(fine.createdAt)}</td>
                     <td>
@@ -2313,6 +2476,7 @@ function FinesView() {
                 ))}
               </tbody>
             </table>
+            <TablePagination page={finePage} pageSize={finePageSize} totalItems={items.length} onPageChange={setFinePage} label="khoản phí" />
           </div>
         )}
       </div>

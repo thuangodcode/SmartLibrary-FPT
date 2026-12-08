@@ -12,6 +12,10 @@ export interface CirculationStats {
   overdueDelta: number;
   unpaidFines: number;
   unpaidFinesDelta: number;
+  penalties?: { paid: number; pending: number; waived: number };
+  serviceFees?: { paid: number; pending: number; waived: number };
+  totalFines: number;
+  totalFinesDelta: number;
   dueSoon: number;
   suggestedFinePerDay: number;
   borrowDays: number;
@@ -46,6 +50,7 @@ export interface CirculationLoan {
   hasFine?: boolean;
   renewalCount?: number;
   canRenew?: boolean;
+  renewalUnavailableReason?: string | null;
   requiresApproval?: boolean;
   createdFineAmount?: number | null;
   incidentOpened?: boolean;
@@ -89,6 +94,7 @@ export interface CirculationFine {
   barcode: string;
   amount: number;
   reason: string;
+  feeType?: 'Penalty' | 'ServiceFee';
   status: string;
   createdAt: string;
   paidAt?: string | null;
@@ -130,13 +136,13 @@ export const STATUS_LABELS: Record<string, string> = {
   Pending: 'Chờ xác nhận',
   Approved: 'Đã tiếp nhận',
   Borrowed: 'Đang mượn',
-  Returned: 'Đã trả',
+  Returned: 'Đã ghi nhận trả',
   Overdue: 'Quá hạn',
   Rejected: 'Từ chối',
   Paid: 'Đã thanh toán',
   PendingReview: 'Chờ xác minh',
   CompensationPending: 'Chờ thanh toán',
-  Resolved: 'Đã xử lý',
+  Resolved: 'Đã hoàn tất trách nhiệm bồi thường',
   Light: 'Hư hỏng nhẹ',
   Severe: 'Hư hỏng nặng',
   Lost: 'Mất sách',
@@ -208,7 +214,8 @@ export function formatMoney(value?: number | null) {
   return `${Math.round(value ?? 0).toLocaleString('vi-VN')}đ`;
 }
 
-export function formatDelta(value: number) {
+export function formatDelta(value?: number | null) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   if (value === 0) return 'Không đổi so với tuần trước';
   const sign = value > 0 ? '+' : '';
   return `${sign}${value.toLocaleString('vi-VN')} so với tuần trước`;

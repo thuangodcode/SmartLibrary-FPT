@@ -14,6 +14,8 @@ import { Link, useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
 import './LibrarianReportsPage.css';
 
 interface ApiEnvelope<T> {
@@ -74,6 +76,8 @@ const LibrarianReportDetailPage: React.FC = () => {
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [rowsPage, setRowsPage] = useState(1);
+  const rowsPageSize = 20;
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -258,7 +262,7 @@ const LibrarianReportDetailPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {report.rows.length ? (
-                    report.rows.map((row, idx) => (
+                    paginateItems(report.rows, rowsPage, rowsPageSize).map((row, idx) => (
                       <tr key={idx} className={isFinanceReport && row.category.toLocaleLowerCase('vi').startsWith('tổng') ? 'lib-report-total-row' : undefined}>
                         <td>{isFinanceReport && row.category.toLocaleLowerCase('vi').startsWith('tổng') ? '—' : formatDate(row.date)}</td>
                         <td><strong>{row.category}</strong></td>
@@ -274,6 +278,7 @@ const LibrarianReportDetailPage: React.FC = () => {
                   )}
                 </tbody>
               </table>
+              <TablePagination page={rowsPage} pageSize={rowsPageSize} totalItems={report.rows.length} onPageChange={setRowsPage} label="dòng" />
             </div>
           </section>
         )

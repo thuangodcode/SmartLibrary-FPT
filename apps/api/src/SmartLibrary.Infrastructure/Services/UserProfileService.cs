@@ -33,13 +33,16 @@ public sealed class UserProfileService(
             .Select(r => new
             {
                 r.DocumentType,
+                r.Status,
                 FrontDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Front).Select(d => d.StoragePath).FirstOrDefault(),
                 BackDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Back).Select(d => d.StoragePath).FirstOrDefault(),
                 SelfieDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Selfie).Select(d => d.StoragePath).FirstOrDefault(),
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return Map(profile, reg?.FrontDocUrl, reg?.BackDocUrl, reg?.SelfieDocUrl, reg?.DocumentType.ToString());
+        var isVerified = await ReaderVerificationService.IsVerifiedAsync(dbContext, userId, cancellationToken);
+
+        return Map(profile, reg?.FrontDocUrl, reg?.BackDocUrl, reg?.SelfieDocUrl, reg?.DocumentType.ToString(), isVerified, reg?.Status.ToString());
     }
 
     public async Task<UserProfileResponse?> UpdateAsync(
@@ -82,13 +85,15 @@ public sealed class UserProfileService(
             .Select(r => new
             {
                 r.DocumentType,
+                r.Status,
                 FrontDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Front).Select(d => d.StoragePath).FirstOrDefault(),
                 BackDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Back).Select(d => d.StoragePath).FirstOrDefault(),
                 SelfieDocUrl = r.Documents.Where(d => d.Side == SmartLibrary.Domain.Enums.DocumentSide.Selfie).Select(d => d.StoragePath).FirstOrDefault(),
             })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return Map(profile, reg?.FrontDocUrl, reg?.BackDocUrl, reg?.SelfieDocUrl, reg?.DocumentType.ToString());
+        var isVerified = await ReaderVerificationService.IsVerifiedAsync(dbContext, userId, cancellationToken);
+        return Map(profile, reg?.FrontDocUrl, reg?.BackDocUrl, reg?.SelfieDocUrl, reg?.DocumentType.ToString(), isVerified, reg?.Status.ToString());
     }
 
     public async Task<string> SendEmailVerificationOtpAsync(
@@ -215,7 +220,9 @@ public sealed class UserProfileService(
         string? frontDocUrl = null,
         string? backDocUrl = null,
         string? selfieDocUrl = null,
-        string? documentType = null) => new(
+        string? documentType = null,
+        bool isVerified = false,
+        string? registrationStatus = null) => new(
         profile.Id,
         profile.Email,
         profile.FullName,
@@ -230,7 +237,10 @@ public sealed class UserProfileService(
         frontDocUrl,
         backDocUrl,
         selfieDocUrl,
-        documentType);
+        documentType,
+        isVerified,
+        profile.Status.ToString(),
+        registrationStatus);
 
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();

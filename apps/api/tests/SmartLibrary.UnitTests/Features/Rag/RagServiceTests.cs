@@ -37,6 +37,22 @@ public class RagServiceTests
     }
 
     [Fact]
+    public async Task AcquisitionCategoryDoesNotFallBackToBooksFromAnUnrelatedCategory()
+    {
+        _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AiSetting { IsEnabled = true, LibrarianAiEnabled = true,
+                EncryptedApiKey = "enc:AIzaSyDummyKeyForUnitTest12345" });
+        _documents.Setup(item => item.SearchCatalogAsync("Khoa học", 50, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { new RagSearchHit { Title = "Khoa học máy tính", Categories = new[] { "CNTT" } } });
+        var result = await _sut.SuggestAcquisitionsAsync("Admin", category: "Khoa học");
+        Assert.True(result.IsSuccess, result.Error);
+        Assert.Empty(result.Data!.Sources);
+        Assert.Contains("chưa có đầu sách", result.Data.Answer);
+        _gemini.Verify(item => item.GenerateAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task AskAsync_WhenReaderAiDisabled_ReturnsFailure()
     {
         _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))
@@ -651,6 +667,40 @@ public class RagServiceTests
     }
 
     [Fact]
+    public async Task AskAsync_MultiIntentSearchKeepsOneResultPerRequestedTopic()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.CountAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _gemini.Setup(item => item.EmbedAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([0.1f]);
+        var responseNoi = new List<RagSearchHit>
+        {
+            Hit("Python nâng cao", "Python programming", 0.84),
+            Hit("Clean Code", "Programming software development", 0.80)
+        };
+        var responseMath = new List<RagSearchHit>
+        {
+            Hit("Discrete Mathematics", "Discrete math, logic and proofs", 0.76)
+        };
+        _documents.SetupSequence(item => item.SearchAsync(
+                It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<RagSearchHit>)responseNoi)
+            .ReturnsAsync((IReadOnlyList<RagSearchHit>)responseMath);
+        _documents.Setup(item => item.SearchCatalogAsync(
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<RagSearchHit>());
+
+        var result = await _sut.AskAsync(
+            "Python nâng cao, discrete", "Reader");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Sources.Select(source => source.Title).Should()
+            .Contain("Python nâng cao").And.Contain("Discrete Mathematics");
+    }
+
+    [Fact]
     public async Task ReindexAsync_WhenLibrarian_ReturnsForbidden()
     {
         var result = await _sut.ReindexAsync("Librarian");
@@ -1044,6 +1094,35 @@ public class RagServiceTests
             It.IsAny<string>(),
             It.IsAny<string?>(),
             It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AskAsync_DamagedBookPolicyFollowUp_DoesNotSearchOrReturnCatalogBooks()
+    {
+        EnableReaderAi();
+        _documents.Setup(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<RagSearchHit>());
+        _documents.Setup(item => item.SearchAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new RagSearchHit { SourceType = "book", SourceId = Guid.NewGuid(), Title = "Unrelated book", Score = 0.99 }
+            });
+        _gemini.Setup(item => item.EmbedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { 0.1f, 0.2f });
+
+        var result = await _sut.AskAsync("Nếu sách hư hỏng thì sao", "Reader", null,
+            "Câu hỏi trước: Làm sao để tôi trả sách?\nTrả lời: Theo CS02, hạn trả là 10 ngày.");
+
+        result.IsSuccess.Should().BeTrue();
+        result.Data!.Sources.Should().BeEmpty();
+        result.Data.Answer.Should().Contain("Chưa tìm thấy chính sách");
+        _documents.Verify(item => item.SearchCatalogAsync(
+            It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _documents.Verify(item => item.SearchAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        _documents.Verify(item => item.SearchPoliciesAsync(It.IsAny<float[]>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
+        _gemini.Verify(item => item.GenerateAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private void EnableReaderAi()

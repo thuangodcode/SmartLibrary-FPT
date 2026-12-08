@@ -11,7 +11,7 @@ const string localConnection = "Host=127.0.0.1;Port=55439;Database=smartlibrary_
 var guard = new NpgsqlConnectionStringBuilder(localConnection);
 if (guard.Host != "127.0.0.1" || guard.Database != "smartlibrary_demo") throw new Exception("Demo database guard failed.");
 var envPath = Path.GetFullPath(args.FirstOrDefault(arg => !arg.StartsWith("--")) ?? ".env");
-var sourceConnection = File.ReadLines(envPath).First(line => line.StartsWith("ConnectionStrings__DefaultConnection=")).Split('=', 2)[1].Trim().Trim('"', '\'');
+string SourceConnection() => File.ReadLines(envPath).First(line => line.StartsWith("ConnectionStrings__DefaultConnection=")).Split('=', 2)[1].Trim().Trim('"', '\'');
 AppDbContext Context(string connection) => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).UseSnakeCaseNamingConvention().Options);
 await using var admin = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(localConnection) { Database = "postgres" }.ConnectionString);
 await admin.OpenAsync();
@@ -19,12 +19,35 @@ await using (var check = new NpgsqlCommand("SELECT count(*) FROM pg_database WHE
     if (Convert.ToInt32(await check.ExecuteScalarAsync()) == 0)
         await new NpgsqlCommand("CREATE DATABASE smartlibrary_demo", admin).ExecuteNonQueryAsync();
 await using var db = Context(localConnection);
+if (args.Any(arg => arg is "--prepare-tests" or "--test-status" or "--test-overdue"))
+{
+    if (!await db.Database.CanConnectAsync() || !await db.Database.SqlQueryRaw<bool>(
+            "SELECT to_regclass('public.profiles') IS NOT NULL AS \"Value\"").SingleAsync())
+        throw new InvalidOperationException("Chạy demo:seed để tạo database local trước; bộ test không tự sao chép dữ liệu nguồn.");
+    if (args.Contains("--prepare-tests"))
+    {
+        await db.Database.MigrateAsync();
+        await DemoTestPack.PrepareAsync(db);
+    }
+    if (args.Contains("--test-overdue")) await DemoTestPack.ActivateOverdueAsync(db);
+    await DemoTestPack.ExportStatusAsync(db);
+    return;
+}
 if (await db.Database.CanConnectAsync() && await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM information_schema.tables WHERE table_schema='public' AND table_name='profiles'").SingleAsync() > 0)
 {
+    if (args.Contains("--align-workflow"))
+    {
+        await using var align = await db.Database.BeginTransactionAsync();
+        await DemoDefaults.AlignPoliciesAsync(db);
+        await DemoDefaults.RenameBooksAsync(db);
+        await db.SaveChangesAsync();
+        await align.CommitAsync();
+        Console.WriteLine("Local demo aligned: light 20,000; severe/lost 100,000; overdue 5,000/day; block overdue renewal. Existing fines and workflow progress preserved.");
+    }
     if (args.Contains("--repair-auth"))
     {
         // Only the guarded local target is modified; the source transaction cannot write.
-        await using var authSource = Context(sourceConnection);
+        await using var authSource = Context(SourceConnection());
         await using var authRead = await authSource.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
         await authSource.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY");
         var sourceRoles = await authSource.Set<Role>().AsNoTracking().ToListAsync();
@@ -57,7 +80,7 @@ if (await db.Database.CanConnectAsync() && await db.Database.SqlQueryRaw<int>("S
         var staffId = await db.UserProfiles.Where(u => u.Role.Name == "Librarian").Select(u => u.Id).FirstAsync();
         var handoffSettings = await new CirculationRepository(db).GetSettingsAsync(CancellationToken.None);
         var pickup = CirculationRules.PickupSlots(handoffSettings, DateTimeOffset.UtcNow).First().PickupAt.UtcDateTime;
-        var book = new Book { Code = "DEMO013", CodeCategoryId = category.Id, Categories = [category], Title = "[Demo] Chờ giao sách — đối chiếu mã", Language = "vi", TotalCopies = 1 };
+        var book = new Book { Code = "DEMO013", CodeCategoryId = category.Id, Categories = [category], Title = "[Demo] Sách thực hành 13", Description = "Ca thực hành: đối chiếu bản sao và giao sách.", Language = "vi", TotalCopies = 1 };
         var copy = new BookCopy { Book = book, Barcode = "DEMO013-01", Condition = BookCondition.Good, IsAvailable = false };
         db.Add(new BorrowRecord { ReaderId = reader.Id, BookCopy = copy, LibrarianId = staffId, Status = BorrowStatus.Approved, PickupAt = pickup, AcceptedAt = DateTime.UtcNow, Notes = "[DEMO-LOCAL] Phiếu chờ giao bổ sung sau kiểm thử." });
         await db.SaveChangesAsync();
@@ -82,7 +105,7 @@ if (await db.Database.CanConnectAsync() && await db.Database.SqlQueryRaw<int>("S
 }
 await db.Database.EnsureCreatedAsync();
 // Snapshot only reference/catalog data and required account identities. Source is read-only at PostgreSQL level.
-await using var source = Context(sourceConnection);
+await using var source = Context(SourceConnection());
 await using var readOnly = await source.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead);
 await source.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY");
 var profiles = await source.UserProfiles.AsNoTracking().Include(item => item.Role)
@@ -120,6 +143,8 @@ await db.SaveChangesAsync();
 await db.Database.ExecuteSqlRawAsync("CREATE TABLE IF NOT EXISTS \"__EFMigrationsHistory\" (migration_id varchar(150) PRIMARY KEY, product_version varchar(32) NOT NULL)");
 foreach (var migration in db.Database.GetMigrations())
     await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO \"__EFMigrationsHistory\" VALUES ({migration}, {"9.0.2"}) ON CONFLICT DO NOTHING");
+await DemoDefaults.AlignPoliciesAsync(db);
+await db.SaveChangesAsync();
 var settings = await new CirculationRepository(db).GetSettingsAsync(CancellationToken.None);
 var now = DateTime.UtcNow;
 var staff = profiles.First(item => roles.Single(role => role.Id == item.RoleId).Name == "Librarian");
@@ -173,5 +198,7 @@ Copy(9, "Sẵn sàng trên kệ — mượn mới", location: demoShelf.Name);
 Copy(10, "Chiếm đủ sức chứa kệ FULL", location: fullShelf.Name);
 Copy(11, "Để dành thử quá hạn", location: demoShelf.Name);
 Copy(12, "Để dành thử trả hư hỏng", location: demoShelf.Name);
+await db.SaveChangesAsync();
+await DemoDefaults.RenameBooksAsync(db);
 await db.SaveChangesAsync();
 Console.WriteLine($"Local demo ready for {longReader.Email}: DEMO001-01 through DEMO012-01. Real fines were not copied; Supabase unchanged.");

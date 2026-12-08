@@ -163,109 +163,153 @@ public static class SearchTopicGuard
 
     public static bool IsBookSearch(string query)
     {
-        if (IsPolicyQuestion(query))
-            return false;
         var fold = Fold(query);
+        var policyQuestion = IsPolicyQuestion(query);
+        var explicitCatalogRequest = ContainsAny(fold,
+            "tim sach", "tim giup sach", "goi y sach", "sach nao", "sach ve", "cuon sach",
+            "dat truoc", "reserve", "borrow a book", "borrow books");
+        if (policyQuestion && !explicitCatalogRequest)
+            return false;
+        // A user asking to borrow/reserve a named book is searching the catalog;
+        // only questions asking how the service works should route to policies.
+        var asksHowServiceWorks = ContainsAny(
+            fold,
+            "chinh sach", "quy dinh", "thu tuc", "quy trinh", "lam sao de muon",
+            "cach muon", "muon duoc bao nhieu", "duoc muon toi da", "toi duoc muon",
+            "so sach duoc muon", "so luong sach duoc muon", "moi doc gia duoc muon",
+            "bao nhieu quyen", "bao nhieu cuon", "bao nhieu sach", "gioi han muon",
+            "han muc muon", "phi gi", "ton phi", "mat phi", "phi phat", "phat qua han",
+            "han muon", "thoi han muon", "gia han", "bao lau muon",
+            "tra sach",
+            "the thu vien", "dang ky", "tai khoan", "quen mat khau", "gio mo cua",
+            "dia chi thu vien", "lien he thu vien", "wifi", "dich vu thu vien",
+            "borrow policy", "loan policy", "return policy", "renewal policy",
+            "how long", "how many books", "how do i borrow", "opening hours",
+            "membership", "library card")
+            || (ContainsAny(fold, "muon sach", "borrow a book", "borrow books")
+                && !ContainsAny(fold, "clean code", "python co ban", "python nang cao", "lap trinh", "sach ve", "sach nao"));
+        if (asksHowServiceWorks)
+            return false;
         var intent = Parse(query);
         return intent.Language is not null
                || intent.Topics.Count > 0
                || intent.WantsLanguageLearning
-               || !ContainsAny(
-                fold,
-                "chinh sach",
-                "quy dinh",
-                "thoi han muon",
-                "quy trinh muon",
-                "muon sach",
-                "bao lau muon",
-                "gia han",
-                "qua han",
-                "muc phat",
-                "phi phat",
-                "dat truoc",
-                "tra sach",
-                "borrow",
-                "borrow policy",
-                "loan",
-                "loan policy",
-                "return",
-                "return policy",
-                "renew",
-                "due date",
-                "overdue",
-                "fine");
+               || !ContainsAny(fold,
+                   "qua han", "muc phat", "due date", "overdue", "fine",
+                   "tra sach", "borrow policy", "loan policy", "return policy", "renewal policy");
     }
 
-    public static bool IsPolicyQuestion(string query)
+public static bool IsPolicyQuestion(string query)
+{
+    var fold = Fold(query);
+    var explicitPolicySubject = RelevantPolicyTypes(query).Count > 0;
+    var asksForSpecificBook = ContainsAny(fold,
+        "tim sach", "tim giup sach", "goi y sach", "sach nao", "sach ve", "cuon sach",
+        "book about", "find a book", "find books", "recommend a book");
+    if (asksForSpecificBook && !explicitPolicySubject)
+        return false;
+    var requestToBorrowOrReserve = ContainsAny(fold,
+            "toi muon muon sach", "minh muon muon sach", "dat truoc", "reserve a book", "borrow a book")
+        && !explicitPolicySubject
+        && !ContainsAny(fold, "quy dinh", "chinh sach", "bao nhieu sach", "toi da", "phi", "han tra", "gia han", "qua han");
+    if (requestToBorrowOrReserve)
+        return false;
+    if (explicitPolicySubject)
+        return true;
+    return ContainsAny(fold,
+        "chinh sach", "quy dinh", "thu tuc", "quy trinh", "lam sao de muon", "cach muon",
+        "muon sach", "muon duoc bao nhieu", "duoc muon toi da", "toi duoc muon",
+        "so sach duoc muon", "so luong sach duoc muon", "moi doc gia duoc muon",
+        "bao nhieu quyen", "bao nhieu cuon", "bao nhieu sach", "gioi han muon", "han muc muon",
+        "phi gi", "ton phi", "mat phi", "phi phat", "phat qua han", "han muon", "thoi han muon",
+        "gia han", "tra sach", "dat truoc", "the thu vien", "dang ky the", "dang ky tai khoan",
+        "dang ky", "tai khoan", "quen thong tin", "quen mat khau", "ho tro tai khoan",
+        "gio mo cua", "mo cua luc nao", "dia chi thu vien", "lien he thu vien", "wifi",
+        "khong gian hoc tap", "dich vu thu vien", "quy dinh su dung", "register", "sign up",
+        "membership", "library card", "account", "opening hours", "library hours",
+        "contact librarian", "mat sach", "sach hong", "borrow policy", "loan policy",
+        "return policy", "renewal policy", "library rules");
+}
+public static IReadOnlyList<string> RelevantPolicyTypes(string query)
     {
         var fold = Fold(query);
-        return ContainsAny(
-            fold,
-            "chinh sach",
-            "quy dinh",
-            "thu tuc",
-            "quy trinh",
-            "lam sao de muon",
-            "cach muon",
-            "muon sach",
-            "muon duoc bao nhieu",
-            "duoc muon toi da",
-            "toi duoc muon",
-            "so sach duoc muon",
-            "so luong sach duoc muon",
-            "moi doc gia duoc muon",
-            "bao nhieu quyen",
-            "bao nhieu cuon",
-            "bao nhieu sach",
-            "gioi han muon",
-            "han muc muon",
-            "phi gi",
-            "ton phi",
-            "mat phi",
-            "phi phat",
-            "phat qua han",
-            "han muon",
-            "thoi han muon",
-            "gia han",
-            "tra sach",
-            "dat truoc",
-            "the thu vien",
-            "dang ky the",
-            "dang ky tai khoan",
-            "dang ky",
-            "tai khoan",
-            "quen thong tin",
-            "quen mat khau",
-            "ho tro tai khoan",
-            "gio mo cua",
-            "mo cua luc nao",
-            "dia chi thu vien",
-            "lien he thu vien",
-            "wifi",
-            "khong gian hoc tap",
-            "dich vu thu vien",
-            "quy dinh su dung",
-            "register",
-            "sign up",
-            "membership",
-            "library card",
-            "account",
-            "opening hours",
-            "library hours",
-            "contact librarian",
-            "mat sach",
-            "sach hong",
-            "borrow policy",
-            "loan policy",
-            "return policy",
-            "renewal policy",
-            "library rules");
+        if (ContainsAny(fold,
+                "hu hong", "sach hu hong", "neu sach hu hong", "neu sach bi hu hong", "sach hu hong", "sach bi hong", "hong sach", "lam hong", "lam rach", "rach sach", "mat sach", "neu bi mat sach", "con neu bi mat", "con neu mat", "mat cuon sach", "sach rach",
+                "boi thuong", "den bu", "den sach", "bao quan sach", "giu sach khong bi hong",
+                "damaged book", "damage a book", "lost book", "compensation"))
+            return ["FineFee", "Violation", "Compensation", "DocumentCare"];
+
+        if (ContainsAny(fold, "tra sach", "lam sao de toi tra sach", "lam sao de tra sach", "tra lai sach", "tra cuon sach", "lam sao de toi tra sach", "return a book", "return books"))
+            return ["ReturnRule", "BorrowDuration"];
+
+        var asksForFee = ContainsAny(fold,
+            "phi", "ton phi", "mat phi", "chi phi", "cost", "fee", "charge", "free");
+        if (asksForFee)
+        {
+            if (ContainsAny(fold, "gia han", "renew", "renewal"))
+                return ["Renewal"];
+            if (ContainsAny(fold, "qua han", "tre han", "mat sach", "sach hong", "boi thuong", "fine", "penalty", "damage", "lost book"))
+                return ["FineFee", "Violation", "Compensation", "DocumentCare"];
+            if (ContainsAny(fold, "muon sach", "borrow", "muon cuon", "muon mot cuon"))
+                return ["BorrowDuration"];
+            return ["BorrowDuration", "Renewal", "FineFee", "Violation", "Compensation"];
+        }
+
+        if (ContainsAny(fold,
+                "toi da bao nhieu cuon", "toi da bao nhieu sach", "gioi han muon", "han muc muon",
+                "max books", "maximum books", "book limit", "so sach duoc muon"))
+            return ["BorrowLimit", "CategoryOverride"];
+        if (ContainsAny(fold, "gia han", "renew", "renewal"))
+            return ["Renewal", "RenewalInfo"];
+        if (ContainsAny(fold, "bao lau muon", "thoi han muon", "han tra", "so ngay muon", "borrow duration", "loan period"))
+            return ["BorrowDuration"];
+        if (ContainsAny(fold, "dat truoc", "giu sach", "reservation", "reserve"))
+            return ["Reservation"];
+        if (ContainsAny(fold, "qua han", "tre han", "mat sach", "sach hong", "boi thuong", "fine", "penalty", "damage", "lost book"))
+            return ["FineFee", "Violation", "Compensation", "DocumentCare"];
+        return [];
+    }
+
+    public static bool IsPolicyFollowUp(string query)
+    {
+        var fold = Fold(query);
+        if (ContainsAny(fold, "neu sach hu hong", "neu sach bi hu hong", "con neu bi mat", "con neu mat"))
+            return true;
+        var hasFollowUpCue = ContainsAny(fold,
+            "the nao", "thi sao", "ra sao", "neu ", " neu", "con neu", "vay con", "truong hop",
+            "vi pham", "xu ly", "phai lam gi", "bao nhieu", "qua han", "tre han", "phi phat",
+            "what if", "what happens", "how much", "how do i", "what should");
+        var hasPolicySubject = RelevantPolicyTypes(query).Count > 0
+            || ContainsAny(fold, "hu hong", "mat sach", "sach rach", "qua han", "tre han", "boi thuong", "phi phat");
+        return hasFollowUpCue && hasPolicySubject;
+    }
+
+    public static bool MatchesPolicyType(string query, string policyContent)
+    {
+        var expectedTypes = RelevantPolicyTypes(query);
+        if (expectedTypes.Count == 0)
+            return true;
+
+        var content = Fold(policyContent);
+        var typeMarker = content.IndexOf("nhom:", StringComparison.Ordinal);
+        if (typeMarker >= 0)
+        {
+            var type = content[(typeMarker + "nhom:".Length)..]
+                .Split(['\r', '\n', ';'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault() ?? string.Empty;
+            return expectedTypes.Any(expected => type.Equals(Fold(expected), StringComparison.Ordinal));
+        }
+
+        // Older indexed documents may not include a policy type. In that case,
+        // require a distinctive policy name or parameter topic instead of trusting
+        // semantic similarity alone.
+        return expectedTypes.Any(expected => content.Contains(Fold(expected), StringComparison.Ordinal));
     }
 
     public static bool IsFollowUpQuestion(string query)
     {
         var fold = Fold(query);
-        return ContainsAny(fold,
+        return IsPolicyFollowUp(query) || ContainsAny(fold,
             "cuon do", "sach do", "quyen do", "tac gia do", "ma sach do",
             "cai do", "loai do", "no thi", "cuon nay", "sach nay",
             "con cuon", "con sach", "con loai nao", "con thong tin nao",

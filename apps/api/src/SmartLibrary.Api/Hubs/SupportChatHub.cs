@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Infrastructure.Persistence;
+using SmartLibrary.Infrastructure.Services;
 
 namespace SmartLibrary.Api.Hubs;
 
@@ -40,7 +41,14 @@ public sealed class SupportChatHub(AppDbContext db) : Hub
     {
         if (Context.User?.IsInRole("Reader") != true)
             throw new HubException("Chỉ độc giả mới có thể gửi tin nhắn theo phiên này.");
-        return SaveAndBroadcastAsync(GetUserId(), message);
+        return SendReaderMessageAsync(GetUserId(), message);
+    }
+
+    private async Task SendReaderMessageAsync(Guid readerId, string message)
+    {
+        if (!await IsVerifiedReaderAsync(readerId))
+            throw new HubException("Vui lòng hoàn tất xác thực hồ sơ để sử dụng dịch vụ thư viện.");
+        await SaveAndBroadcastAsync(readerId, message);
     }
 
     public Task SendReply(Guid readerId, string message)
@@ -90,6 +98,9 @@ public sealed class SupportChatHub(AppDbContext db) : Hub
         await Clients.Group(LibrarianGroup)
             .SendAsync("ConversationUpdated", new { readerId, lastMessage = message, createdAt = row.CreatedAt }, Context.ConnectionAborted);
     }
+
+    private async Task<bool> IsVerifiedReaderAsync(Guid readerId)
+        => await ReaderVerificationService.IsVerifiedAsync(db, readerId, Context.ConnectionAborted);
 
     private Guid GetUserId()
     {

@@ -107,25 +107,60 @@ public sealed class ProfileController(
         string? backDocUrl = form.BackDoc is not null ? await UploadDocumentAsync(form.BackDoc, "back") : null;
         string? selfieDocUrl = form.SelfieDoc is not null ? await UploadDocumentAsync(form.SelfieDoc, "selfie") : null;
 
-        if (frontDocUrl is not null || backDocUrl is not null || selfieDocUrl is not null)
-        {
-            var reg = await dbContext.RegistrationRequests
+        var hasDocumentUpload = frontDocUrl is not null || backDocUrl is not null || selfieDocUrl is not null;
+        var submitForReview = hasDocumentUpload || form.SubmitForReview;
+        var previousRegistration = submitForReview
+            ? await dbContext.RegistrationRequests
                 .Include(r => r.Documents)
                 .Where(r => r.UserId == userId)
                 .OrderByDescending(r => r.SubmittedAt)
-                .FirstOrDefaultAsync(cancellationToken);
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+        if (submitForReview)
+        {
+            var existingDocuments = previousRegistration?.Documents
+                .Where(document => !document.IsDeleted).Select(document => document.Side).ToList() ?? [];
+            var hasFront = frontDocUrl is not null || existingDocuments.Contains(DocumentSide.Front);
+            var hasBack = backDocUrl is not null || existingDocuments.Contains(DocumentSide.Back);
+            var hasSelfie = selfieDocUrl is not null || existingDocuments.Contains(DocumentSide.Selfie);
+            if (!hasFront || !hasBack || !hasSelfie)
+                return BadRequest(ApiResponse<object>.Fail("Vui lòng tải đủ ảnh mặt trước, mặt sau giấy tờ và ảnh chân dung trước khi gửi duyệt."));
+        }
+        if (submitForReview)
+        {
+            var reg = previousRegistration;
 
-            if (reg is null)
+            if (reg is null || reg.Status == RegistrationRequestStatus.Approved)
             {
+                var priorDocuments = reg?.Documents.Where(document => !document.IsDeleted).ToList() ?? [];
                 reg = new RegistrationRequest
                 {
                     UserId = userId,
                     DocumentType = DocumentType.NationalId,
-                    Status = RegistrationRequestStatus.Approved,
-                    SubmittedAt = DateTime.UtcNow
+                    Status = RegistrationRequestStatus.Submitted,
+                    AttemptNo = await dbContext.RegistrationRequests.CountAsync(r => r.UserId == userId, cancellationToken) + 1,
+                    SubmittedAt = DateTime.UtcNow,
+                    Documents = priorDocuments.Select(document => new IdentityDocument
+                    {
+                        Side = document.Side,
+                        StoragePath = document.StoragePath,
+                        MimeType = document.MimeType,
+                        SizeBytes = document.SizeBytes,
+                        Sha256 = document.Sha256,
+                        DocumentLast4 = document.DocumentLast4
+                    }).ToList()
                 };
                 dbContext.RegistrationRequests.Add(reg);
-                await dbContext.SaveChangesAsync(cancellationToken);
+            }
+            else
+            {
+                if (reg.Status == RegistrationRequestStatus.Rejected) reg.AttemptNo++;
+                reg.Status = RegistrationRequestStatus.Submitted;
+                reg.SubmittedAt = DateTime.UtcNow;
+                reg.ReviewedAt = null;
+                reg.ReviewedById = null;
+                reg.RejectReason = null;
+                reg.Note = null;
             }
 
             void UpdateOrAddDoc(DocumentSide side, string? url, IFormFile? file)
@@ -157,6 +192,11 @@ public sealed class ProfileController(
             UpdateOrAddDoc(DocumentSide.Back, backDocUrl, form.BackDoc);
             UpdateOrAddDoc(DocumentSide.Selfie, selfieDocUrl, form.SelfieDoc);
 
+            var account = await dbContext.UserProfiles.Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+            if (account is not null && account.Role.Name == "Reader")
+                account.Status = AccountStatus.PendingApproval;
+
             await dbContext.SaveChangesAsync(cancellationToken);
         }
 
@@ -172,9 +212,10 @@ public sealed class ProfileController(
                     form.ClearAvatar,
                     avatarUrl),
                 cancellationToken);
+            var refreshedProfile = await profileService.GetAsync(userId, cancellationToken);
             return profile is null
                 ? NotFound(ApiResponse<object>.Fail("Không tìm thấy hồ sơ người dùng."))
-                : Ok(ApiResponse<UserProfileResponse>.Ok(profile));
+                : Ok(ApiResponse<UserProfileResponse>.Ok(profile with { IsVerified = refreshedProfile?.IsVerified ?? false }));
         }
         catch (ArgumentException exception)
         {
@@ -251,6 +292,7 @@ public sealed class ProfileController(
         public string? DateOfBirth { get; set; }
         public bool ClearAvatar { get; set; }
         public IFormFile? Avatar { get; set; }
+        public bool SubmitForReview { get; set; }
         public IFormFile? FrontDoc { get; set; }
         public IFormFile? BackDoc { get; set; }
         public IFormFile? SelfieDoc { get; set; }

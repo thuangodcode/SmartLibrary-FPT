@@ -11,6 +11,7 @@ public interface ICirculationRepository
     Task<(IReadOnlyList<CirculationLoanDto> Items, int Total)> GetLoansAsync(
         string? search, string? status, DateTime? borrowedFromUtc, DateTime? borrowedBeforeUtc,
         int page, int pageSize, int finePerDay, CancellationToken ct);
+    Task<CirculationLoanDto?> GetLoanForReaderAsync(Guid readerId, Guid id, CirculationSettings settings, CancellationToken ct);
     Task<CirculationLoanDto?> GetLoanAsync(Guid id, int finePerDay, CancellationToken ct);
     Task<UserProfile?> FindReaderAsync(string key, CancellationToken ct);
     Task<UserProfile?> FindReaderAccountAsync(Guid readerId, CancellationToken ct);
@@ -23,7 +24,7 @@ public interface ICirculationRepository
     Task<bool> HasActiveLoanAsync(Guid copyId, Guid? exceptLoanId, CancellationToken ct);
     Task<int> CountActiveLoansAsync(Guid readerId, Guid? exceptLoanId, CancellationToken ct);
     Task<bool> HasOverdueLoansAsync(Guid readerId, DateTime asOfUtc, CancellationToken ct);
-    Task<bool> HasUnpaidFinesAsync(Guid readerId, CancellationToken ct);
+    Task<bool> HasUnpaidFinesAsync(Guid readerId, CancellationToken ct, Guid? exceptBorrowRecordId = null);
     Task<int> CountPickupRequestsAsync(DateTime pickupAt, CancellationToken ct);
     Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(IReadOnlyList<DateTime> pickupTimes, CancellationToken ct);
     Task LockBorrowReaderAsync(Guid readerId, CancellationToken ct);
@@ -38,7 +39,7 @@ public interface ICirculationRepository
     Task<BorrowRecord?> FindActiveLoanByBarcodeAsync(string barcode, CancellationToken ct);
     Task NotifyShelfRestockIfNeededAsync(Guid bookId, string? title, CancellationToken ct);
     Task<IReadOnlyList<CirculationLoanDto>> GetOverdueAsync(int finePerDay, CancellationToken ct);
-    Task<IReadOnlyList<CirculationFineDto>> GetFinesAsync(string? search, string? status, CancellationToken ct, DateTime? from = null, DateTime? to = null);
+    Task<IReadOnlyList<CirculationFineDto>> GetFinesAsync(string? search, string? status, CancellationToken ct, DateTime? from = null, DateTime? to = null, string? feeType = null);
     Task<IReadOnlyList<CirculationFineDto>> GetFinesForReaderAsync(Guid readerId, CancellationToken ct);
     Task<(IReadOnlyList<CirculationLoanDto> Items, int Total)> GetLoansForReaderAsync(
         Guid readerId, int page, int pageSize, CirculationSettings settings, CancellationToken ct);

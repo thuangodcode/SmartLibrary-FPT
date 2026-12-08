@@ -25,6 +25,9 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { parseApiResponse } from '../../../lib/api';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
+import { matchesSearchText } from '../../../lib/searchText';
 import { API_BASE_URL } from '../../../config';
 import './RegistrationApprovalPage.css';
 
@@ -114,6 +117,8 @@ export const RegistrationApprovalPage: React.FC = () => {
   // Filters & Search
   const [filter, setFilter] = useState<'All' | 'Submitted' | 'Approved' | 'Rejected'>('All');
   const [search, setSearch] = useState('');
+  const [tablePage, setTablePage] = useState(1);
+  const tablePageSize = 10;
 
   // Modals & Action states
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -264,16 +269,9 @@ export const RegistrationApprovalPage: React.FC = () => {
   };
 
   const downloadTemplate = () => {
-    const csvContent =
-      'fullName,studentId,dateOfBirth,phone,address\n' +
-      'Nguyen Van A,SE180001,2002-01-15,0901234567,TP HCM\n' +
-      'Tran Thi B,SE180002,2002-06-20,0912345678,TP HCM\n';
-
-    const blob = new Blob(['\uFEFF', csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', 'template_import_readers.csv');
+    link.href = '/template_import_readers.xlsx';
+    link.setAttribute('download', 'template_import_readers.xlsx');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -285,16 +283,18 @@ export const RegistrationApprovalPage: React.FC = () => {
       const normStatus = normalizeStatus(reg.status);
       if (filter !== 'All' && normStatus !== filter) return false;
       if (search.trim()) {
-        const q = search.toLowerCase();
+        const q = search;
         return (
-          reg.fullName?.toLowerCase().includes(q) ||
-          reg.email?.toLowerCase().includes(q) ||
-          reg.phone?.toLowerCase().includes(q)
+          matchesSearchText(reg.fullName, q) ||
+          matchesSearchText(reg.email, q) ||
+          matchesSearchText(reg.phone, q)
         );
       }
       return true;
     });
   }, [registrations, filter, search]);
+  const tablePageCount = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  const visibleRegistrations = useMemo(() => paginateItems(filtered, Math.min(tablePage, tablePageCount), tablePageSize), [filtered, tablePage, tablePageCount]);
 
   const selected = registrations.find((r) => r.id === selectedId);
   const markImageFailed = (url: string) => {
@@ -478,6 +478,7 @@ export const RegistrationApprovalPage: React.FC = () => {
                   <span>Không tìm thấy hồ sơ đăng ký nào phù hợp.</span>
                 </div>
               ) : (
+                <>
                 <table className="reg-table">
                   <thead>
                     <tr>
@@ -490,7 +491,7 @@ export const RegistrationApprovalPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((reg) => {
+                    {visibleRegistrations.map((reg) => {
                       const normStatus = normalizeStatus(reg.status);
                       const initials = reg.fullName
                         ? reg.fullName
@@ -539,6 +540,8 @@ export const RegistrationApprovalPage: React.FC = () => {
                     })}
                   </tbody>
                 </table>
+                <TablePagination page={Math.min(tablePage, tablePageCount)} pageSize={tablePageSize} totalItems={filtered.length} onPageChange={setTablePage} label="hồ sơ" />
+                </>
               )}
             </div>
           </section>
@@ -805,7 +808,7 @@ export const RegistrationApprovalPage: React.FC = () => {
               </button>
             </header>
             <button className="reg-template-link" onClick={downloadTemplate} type="button">
-              <Download size={15} /> Tải tệp mẫu CSV (mở được bằng Excel)
+              <Download size={15} /> Tải tệp mẫu Excel (.xlsx) / CSV
             </button>
             <form onSubmit={handleImport}>
               <label className="reg-file-picker">

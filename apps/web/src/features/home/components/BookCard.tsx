@@ -12,6 +12,7 @@ interface BookCardProps {
 }
 
 export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
+  const openBook = () => onSelect?.(book);
   const displayTitle = book.title.length > 44 ? `${book.title.slice(0, 43).trimEnd()}…` : book.title;
   const statusBadges = {
     available: {
@@ -59,11 +60,11 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
       </button>
 
       {/* Book Info */}
-      <div className="book-card__body">
+      <div className="book-card__body" onClick={openBook}>
         <div className="book-card__copy">
           <div className="book-card__meta">
             <span className="book-card__category">{book.category}</span>
-            <div className={`book-card__rating${book.reviewCount > 0 || book.borrowCount !== undefined ? ' has-metrics' : ''}`} aria-label={`${book.rating} trên 5 sao, ${book.reviewCount} đánh giá`}>
+            <div className={`book-card__rating${book.reviewCount > 0 || typeof book.borrowCount === 'number' ? ' has-metrics' : ''}`} aria-label={`${book.rating} trên 5 sao, ${book.reviewCount} đánh giá`}>
               <Star aria-hidden="true" />
               <span>{book.rating.toFixed(1)}</span>
               <small>{book.reviewCount ? `${book.reviewCount} đánh giá` : 'Chưa có đánh giá'}</small>
@@ -75,7 +76,7 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
           </h3>
 
           <p className="book-card__author">{book.author}</p>
-          {book.borrowCount !== undefined && (
+          {typeof book.borrowCount === 'number' && (
             <p className="book-card__borrow-count"><BookOpen aria-hidden="true" />{book.borrowCount.toLocaleString('vi-VN')} lượt mượn</p>
           )}
         </div>
@@ -96,7 +97,7 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
           </span>
 
           <button
-            onClick={() => onSelect?.(book)}
+            onClick={(event) => { event.stopPropagation(); openBook(); }}
             type="button"
             className="book-card__action"
             aria-label={`Xem chi tiết ${book.title}`}

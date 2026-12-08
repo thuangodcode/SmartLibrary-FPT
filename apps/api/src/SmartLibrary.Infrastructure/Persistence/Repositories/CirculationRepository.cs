@@ -20,7 +20,7 @@ public class CirculationRepository : ICirculationRepository
 
     public async Task<IReadOnlyList<CirculationReminderDto>> MarkOverdueAsync(CancellationToken ct)
     {
-        var cutoff = CirculationRules.StartOfLibraryDateUtc(DateTime.UtcNow);
+        var cutoff = DateTime.UtcNow;
         var newlyOverdue = await _db.BorrowRecords.AsNoTracking()
             .Where(x => x.Status == BorrowStatus.Borrowed && x.DueDate != null && x.DueDate < cutoff)
             .Select(x => new CirculationReminderDto(
@@ -37,10 +37,8 @@ public class CirculationRepository : ICirculationRepository
     public async Task<CirculationStatsDto> GetStatsAsync(int finePerDay, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var overdueCutoff = CirculationRules.StartOfLibraryDateUtc(now);
-        var weekStart = now.Date.AddDays(-(int)now.DayOfWeek + (int)DayOfWeek.Monday);
-        if (now.DayOfWeek == DayOfWeek.Sunday)
-            weekStart = now.Date.AddDays(-6);
+        var overdueCutoff = now;
+        var weekStart = CirculationRules.StartOfLibraryWeekUtc(now);
         var lastWeekStart = weekStart.AddDays(-7);
         var dueSoonLimit = now.AddDays(3);
 
@@ -71,19 +69,32 @@ public class CirculationRepository : ICirculationRepository
             })
             .SingleOrDefaultAsync(ct);
 
-        var fines = await _db.Fines.AsNoTracking()
-            .GroupBy(_ => 1)
-            .Select(group => new
-            {
-                Unpaid = group.Sum(x => x.Status == FineStatus.Pending ? (decimal?)x.Amount : 0m),
-                UnpaidThis = group.Sum(x =>
-                    x.Status == FineStatus.Pending && x.CreatedAt >= weekStart ? (decimal?)x.Amount : 0m),
-                UnpaidLast = group.Sum(x =>
-                    x.Status == FineStatus.Pending && x.CreatedAt >= lastWeekStart && x.CreatedAt < weekStart
-                        ? (decimal?)x.Amount
-                        : 0m)
-            })
-            .SingleOrDefaultAsync(ct);
+        // Group mapped statuses first; avoid conditional enum aggregates on PostgreSQL.
+        var feeGroups = await _db.Fines.AsNoTracking()
+            .GroupBy(x => new { x.Status, IsServiceFee = x.Reason == CirculationRules.BorrowServiceFeeReason
+                || x.Reason == CirculationRules.RenewalServiceFeeReason })
+            .Select(group => new { group.Key.Status, group.Key.IsServiceFee, Amount = group.Sum(x => x.Amount) })
+            .ToListAsync(ct);
+        FeeTotalsDto Totals(bool service) => new(
+            feeGroups.Where(x => x.IsServiceFee == service && x.Status == FineStatus.Paid).Sum(x => x.Amount),
+            feeGroups.Where(x => x.IsServiceFee == service && x.Status == FineStatus.Pending).Sum(x => x.Amount),
+            feeGroups.Where(x => x.IsServiceFee == service && x.Status == FineStatus.Waived).Sum(x => x.Amount));
+        var pendingFines = _db.Fines.AsNoTracking().Where(x => x.Status == FineStatus.Pending);
+        var unpaidThisWeek = await pendingFines.Where(x => x.CreatedAt >= weekStart && x.CreatedAt < weekStart.AddDays(7))
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+        var unpaidLastWeek = await pendingFines.Where(x => x.CreatedAt >= lastWeekStart && x.CreatedAt < weekStart)
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+
+        // Track money actually collected. Keep these as filtered SUM queries so enum
+        // conversion and conditional aggregate translation cannot turn paid amounts into zero.
+        var paidFines = _db.Fines.AsNoTracking().Where(x => x.Status == FineStatus.Paid);
+        var totalPaidFines = await paidFines.SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+        var totalPaidThisWeek = await paidFines
+            .Where(x => x.PaidAt.HasValue && x.PaidAt.Value >= weekStart && x.PaidAt.Value < weekStart.AddDays(7))
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+        var totalPaidLastWeek = await paidFines
+            .Where(x => x.PaidAt.HasValue && x.PaidAt.Value >= lastWeekStart && x.PaidAt.Value < weekStart)
+            .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
 
         return new CirculationStatsDto
         {
@@ -96,8 +107,12 @@ public class CirculationRepository : ICirculationRepository
             ReturnedDelta = (loans?.ReturnedThis ?? 0) - (loans?.ReturnedLast ?? 0),
             Overdue = loans?.Overdue ?? 0,
             OverdueDelta = (loans?.OverdueThis ?? 0) - (loans?.OverdueLast ?? 0),
-            UnpaidFines = fines?.Unpaid ?? 0,
-            UnpaidFinesDelta = (fines?.UnpaidThis ?? 0) - (fines?.UnpaidLast ?? 0),
+            UnpaidFines = feeGroups.Where(x => x.Status == FineStatus.Pending).Sum(x => x.Amount),
+            UnpaidFinesDelta = unpaidThisWeek - unpaidLastWeek,
+            Penalties = Totals(false),
+            ServiceFees = Totals(true),
+            TotalFines = totalPaidFines,
+            TotalFinesDelta = totalPaidThisWeek - totalPaidLastWeek,
             DueSoon = loans?.DueSoon ?? 0,
             SuggestedFinePerDay = finePerDay
         };
@@ -116,18 +131,19 @@ public class CirculationRepository : ICirculationRepository
             query = query.Where(x => x.BorrowDate < borrowedBeforeUtc.Value);
         var total = await query.CountAsync(ct);
         var rows = await query
-            .OrderByDescending(x => x.BorrowDate ?? x.CreatedAt)
+            .OrderByDescending(x => x.Status == BorrowStatus.Rejected ? x.UpdatedAt : x.ReturnDate ?? x.BorrowDate ?? x.CreatedAt)
+            .ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
-        return (await MapLoansAsync(rows, finePerDay, ct), total);
+        return (await MapStaffLoansAsync(rows, finePerDay, ct), total);
     }
 
     public async Task<CirculationLoanDto?> GetLoanAsync(Guid id, int finePerDay, CancellationToken ct)
     {
         var row = await LoanQuery().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (row is null) return null;
-        var mapped = await MapLoansAsync([row], finePerDay, ct);
+        var mapped = await MapStaffLoansAsync([row], finePerDay, ct);
         return mapped[0];
     }
 
@@ -152,13 +168,13 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationReaderOptionDto>> SearchReaderOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = search.Trim().ToLower();
+        var query = AppDbContext.Unaccent(search.Trim().ToLower());
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.UserProfiles.AsNoTracking()
             .Where(x => !x.IsDeleted && x.Role.Name == "Reader"
-                && (x.FullName.ToLower().Contains(query)
-                    || (x.StudentId != null && x.StudentId.ToLower().Contains(query))
-                    || x.Email.ToLower().Contains(query)))
+                && (AppDbContext.Unaccent(x.FullName.ToLower()).Contains(query)
+                    || (x.StudentId != null && AppDbContext.Unaccent(x.StudentId.ToLower()).Contains(query))
+                    || AppDbContext.Unaccent(x.Email.ToLower()).Contains(query)))
             .OrderBy(x => x.FullName)
             .Take(Math.Clamp(limit, 1, 15))
             .Select(x => new CirculationReaderOptionDto(x.Id, x.FullName, x.StudentId, x.Email))
@@ -168,12 +184,12 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyList<CirculationBookOptionDto>> SearchBookOptionsAsync(
         string search, int limit, CancellationToken ct)
     {
-        var query = search.Trim().ToLower();
+        var query = AppDbContext.Unaccent(search.Trim().ToLower());
         if (string.IsNullOrWhiteSpace(query)) return [];
         return await _db.Books.AsNoTracking()
             .Where(x => !x.IsDeleted
-                && (x.Title.ToLower().Contains(query)
-                    || x.Code.ToLower().Contains(query)
+                && (AppDbContext.Unaccent(x.Title.ToLower()).Contains(query)
+                || x.Code.ToLower().Contains(query)
                     || (x.Isbn != null && x.Isbn.ToLower().Contains(query))))
             .OrderBy(x => x.Title)
             .Take(Math.Clamp(limit, 1, 15))
@@ -239,7 +255,7 @@ public class CirculationRepository : ICirculationRepository
 
     public Task<bool> HasOverdueLoansAsync(Guid readerId, DateTime asOfUtc, CancellationToken ct)
     {
-        var overdueStart = CirculationRules.StartOfLibraryDateUtc(asOfUtc);
+        var overdueStart = asOfUtc;
         return _db.BorrowRecords.AnyAsync(x =>
             x.ReaderId == readerId &&
             (x.Status == BorrowStatus.Overdue
@@ -311,8 +327,9 @@ public class CirculationRepository : ICirculationRepository
             await _db.Entry(loan).ReloadAsync(ct);
     }
 
-    public Task<bool> HasUnpaidFinesAsync(Guid readerId, CancellationToken ct)
-        => _db.Fines.AnyAsync(x => x.ReaderId == readerId && x.Status == FineStatus.Pending, ct);
+    public Task<bool> HasUnpaidFinesAsync(Guid readerId, CancellationToken ct, Guid? exceptBorrowRecordId = null)
+        => _db.Fines.AnyAsync(x => x.ReaderId == readerId && x.Status == FineStatus.Pending
+            && (!exceptBorrowRecordId.HasValue || x.BorrowRecordId != exceptBorrowRecordId.Value), ct);
 
     public async Task AddLoanAsync(BorrowRecord loan, CancellationToken ct)
         => await _db.BorrowRecords.AddAsync(loan, ct);
@@ -358,16 +375,16 @@ public class CirculationRepository : ICirculationRepository
 
     public async Task<IReadOnlyList<CirculationLoanDto>> GetOverdueAsync(int finePerDay, CancellationToken ct)
     {
-        var cutoff = CirculationRules.StartOfLibraryDateUtc(DateTime.UtcNow);
+        var cutoff = DateTime.UtcNow;
         var rows = await LoanQuery()
             .Where(x => x.Status == BorrowStatus.Overdue
                         || (x.Status == BorrowStatus.Borrowed && x.DueDate != null && x.DueDate < cutoff))
             .OrderBy(x => x.DueDate)
             .ToListAsync(ct);
-        return await MapLoansAsync(rows, finePerDay, ct);
+        return await MapStaffLoansAsync(rows, finePerDay, ct);
     }
 
-    public async Task<IReadOnlyList<CirculationFineDto>> GetFinesAsync(string? search, string? status, CancellationToken ct, DateTime? from = null, DateTime? to = null)
+    public async Task<IReadOnlyList<CirculationFineDto>> GetFinesAsync(string? search, string? status, CancellationToken ct, DateTime? from = null, DateTime? to = null, string? feeType = null)
     {
         var query = _db.Fines.AsNoTracking()
             .Include(x => x.Reader)
@@ -375,13 +392,18 @@ public class CirculationRepository : ICirculationRepository
             .Include(x => x.BorrowRecord).ThenInclude(x => x.BookCopy).ThenInclude(x => x.Book)
             .AsQueryable();
 
+        if (feeType == "ServiceFee")
+            query = query.Where(x => x.Reason == CirculationRules.BorrowServiceFeeReason || x.Reason == CirculationRules.RenewalServiceFeeReason);
+        else if (feeType == "Penalty")
+            query = query.Where(x => x.Reason != CirculationRules.BorrowServiceFeeReason && x.Reason != CirculationRules.RenewalServiceFeeReason);
+
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var q = search.Trim().ToLower();
+            var q = AppDbContext.Unaccent(search.Trim().ToLower());
             query = query.Where(x =>
-                x.Reader.FullName.ToLower().Contains(q) ||
+                AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
                 x.BorrowRecord.BookCopy.Barcode.ToLower().Contains(q) ||
-                x.BorrowRecord.BookCopy.Book.Title.ToLower().Contains(q));
+                AppDbContext.Unaccent(x.BorrowRecord.BookCopy.Book.Title.ToLower()).Contains(q));
         }
 
         if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<FineStatus>(status, true, out var parsed))
@@ -397,12 +419,12 @@ public class CirculationRepository : ICirculationRepository
 
         if (from.HasValue)
         {
-            var start = DateTime.SpecifyKind(from.Value.Date, DateTimeKind.Utc);
+            var start = CirculationRules.StartOfLibraryDateUtc(DateOnly.FromDateTime(from.Value));
             query = query.Where(x => (x.PaidAt ?? x.CreatedAt) >= start);
         }
         if (to.HasValue)
         {
-            var endExclusive = DateTime.SpecifyKind(to.Value.Date, DateTimeKind.Utc).AddDays(1);
+            var endExclusive = CirculationRules.StartOfLibraryDateUtc(DateOnly.FromDateTime(to.Value).AddDays(1));
             query = query.Where(x => (x.PaidAt ?? x.CreatedAt) < endExclusive);
         }
 
@@ -519,13 +541,27 @@ public class CirculationRepository : ICirculationRepository
         var query = LoanQuery().Where(x => x.ReaderId == readerId);
         var total = await query.CountAsync(ct);
         var rows = await query
-            .OrderByDescending(x => x.BorrowDate ?? x.CreatedAt)
+            .OrderByDescending(x => x.Status == BorrowStatus.Rejected ? x.UpdatedAt : x.ReturnDate ?? x.BorrowDate ?? x.CreatedAt)
+            .ThenByDescending(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(ct);
+        return (await MapReaderLoansAsync(rows, readerId, settings, ct), total);
+    }
+
+    public async Task<CirculationLoanDto?> GetLoanForReaderAsync(Guid readerId, Guid id, CirculationSettings settings, CancellationToken ct)
+    {
+        var row = await LoanQuery().FirstOrDefaultAsync(x => x.ReaderId == readerId && x.Id == id, ct);
+        if (row is null) return null;
+        return (await MapReaderLoansAsync([row], readerId, settings, ct))[0];
+    }
+
+    private async Task<IReadOnlyList<CirculationLoanDto>> MapReaderLoansAsync(
+        List<BorrowRecord> rows, Guid readerId, CirculationSettings settings, CancellationToken ct)
+    {
         var loans = (await MapLoansAsync(rows, settings.FinePerDay, ct)).ToList();
         if (loans.Count == 0)
-            return (loans, total);
+            return loans;
 
         var now = DateTime.UtcNow;
         var hasUnpaidFines = settings.RestrictIfUnpaid
@@ -564,7 +600,7 @@ public class CirculationRepository : ICirculationRepository
                     row.DueDate,
                     now,
                     byLibrarian: false,
-                    CirculationRules.CalendarOverdueDays(row.DueDate, now) > 0,
+                    CirculationRules.IsPastDue(row.DueDate, now),
                     reservedBookIds.Contains(row.BookCopy.BookId),
                     CirculationRules.IsTextbook(row.BookCopy.Book.Categories?.Select(x => x.Name)),
                     hasUnpaidFines)
@@ -576,7 +612,7 @@ public class CirculationRepository : ICirculationRepository
             };
         }
 
-        return (loans, total);
+        return loans;
     }
 
     public async Task<CirculationFineDto?> GetFineDtoAsync(Guid id, CancellationToken ct)
@@ -596,10 +632,15 @@ public class CirculationRepository : ICirculationRepository
         => _db.Fines.FirstOrDefaultAsync(x => x.Id == id, ct);
 
     public async Task LockFineAsync(Guid id, CancellationToken ct)
-        => await _db.Fines
+    {
+        var fine = await _db.Fines
             .FromSqlInterpolated($"SELECT * FROM fines WHERE id = {id} FOR UPDATE")
             .IgnoreQueryFilters()
             .FirstOrDefaultAsync(ct);
+        // The return workflow may already track this fine before waiting for its lock.
+        if (fine is not null)
+            await _db.Entry(fine).ReloadAsync(ct);
+    }
 
     public Task<FinePayment?> GetPendingPayOSPaymentAsync(Guid fineId, CancellationToken ct)
         => _db.FinePayments.FirstOrDefaultAsync(payment =>
@@ -645,7 +686,7 @@ public class CirculationRepository : ICirculationRepository
                 .Include(x => x.Book)
                 .Where(x => x.ReaderId == readerId)
                 .OrderByDescending(x => x.ReservedAt)
-                .Take(20),
+                .ThenByDescending(x => x.Id),
             ct);
 
     public Task<Reservation?> GetTrackedReservationAsync(Guid id, CancellationToken ct)
@@ -828,6 +869,8 @@ public class CirculationRepository : ICirculationRepository
             RenewalDays = ReadInt(renewal, "renewal_days") ?? 0,
             RenewalDaysVi = ReadInt(renewal, "renewal_days_vi") ?? 0,
             RenewalDaysForeign = ReadInt(renewal, "renewal_days_foreign") ?? ReadInt(renewal, "renewal_days_en") ?? 0,
+            ExternalBorrowFee = ReadInt(duration, "external_borrow_fee") ?? 0,
+            ExternalRenewalFee = ReadInt(renewal, "external_renewal_fee") ?? 0,
             BlockRenewIfOverdue = ReadBool(renewal, "block_if_overdue"),
             BlockRenewIfReserved = ReadBool(renewal, "block_if_reserved"),
             SelfRenewBeforeDays = ReadInt(renewal, "self_renew_before_days") ?? 1,
@@ -842,7 +885,7 @@ public class CirculationRepository : ICirculationRepository
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
             PickupCapacityPerSlot = Math.Max(1, ReadInt(reservation, "pickup_capacity_per_slot") ?? 5),
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
-            PickupDaysAhead = Math.Max(1, ReadInt(reservation, "pickup_days_ahead") ?? 14),
+            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
     }
@@ -1011,8 +1054,8 @@ public class CirculationRepository : ICirculationRepository
     private static CirculationIncidentDto MapIncident(BookIncident incident, int finePerDay, bool hasRecordedOverdueFine)
     {
         var loan = incident.BorrowRecord;
-        var reference = loan.ReturnDate ?? DateTime.UtcNow;
-        var overdueDays = CirculationRules.CalendarOverdueDays(loan.DueDate, reference);
+        var reference = loan?.ReturnDate ?? DateTime.UtcNow;
+        var overdueDays = loan is null ? 0 : CirculationRules.CalendarOverdueDays(loan.DueDate, reference);
         var compensation = incident.CompensationFine?.Amount
             ?? CirculationRules.CompensationAmount(incident.Severity, incident.ReplacementValue, incident.AssessedFee);
         var overdueAmount = incident.OverdueFine?.Amount ?? 0;
@@ -1026,9 +1069,9 @@ public class CirculationRepository : ICirculationRepository
             Kind = incident.Kind.ToString(),
             Severity = incident.Severity.ToString(),
             Status = incident.Status.ToString(),
-            Barcode = incident.BookCopy.Barcode,
-            BookTitle = incident.BookCopy.Book.Title,
-            ReaderName = incident.Reader.FullName,
+            Barcode = incident.BookCopy?.Barcode ?? "",
+            BookTitle = incident.BookCopy?.Book?.Title ?? "Sách",
+            ReaderName = incident.Reader?.FullName ?? "Độc giả",
             OverdueDays = overdueDays,
             HasRecordedOverdueFine = hasRecordedOverdueFine,
             SuggestedOverdueFine = !hasRecordedOverdueFine && overdueDays > 0 && finePerDay > 0
@@ -1044,10 +1087,10 @@ public class CirculationRepository : ICirculationRepository
             Description = incident.Description,
             CreatedAt = incident.CreatedAt,
             ConfirmedAt = incident.ConfirmedAt,
-            CopyCondition = incident.BookCopy.Condition.ToString(),
-            LoanStatus = loan.Status.ToString(),
-            CanRestoreCopy = loan.Status == BorrowStatus.Returned && incident.Status != BookIncidentStatus.PendingReview
-                && incident.BookCopy.Condition is BookCondition.Damaged or BookCondition.Lost
+            CopyCondition = incident.BookCopy?.Condition.ToString() ?? "",
+            LoanStatus = loan?.Status.ToString() ?? "Returned",
+            CanRestoreCopy = (loan is null || loan.Status == BorrowStatus.Returned) && incident.Status != BookIncidentStatus.PendingReview
+                && incident.BookCopy?.Condition is BookCondition.Damaged or BookCondition.Lost
         };
     }
 
@@ -1055,13 +1098,13 @@ public class CirculationRepository : ICirculationRepository
     {
         if (string.IsNullOrWhiteSpace(search))
             return query;
-        var q = search.Trim().ToLower();
+        var q = AppDbContext.Unaccent(search.Trim().ToLower());
         return query.Where(x =>
-            x.Reader.FullName.ToLower().Contains(q) ||
-            x.Reader.Email.ToLower().Contains(q) ||
-            (x.Reader.StudentId != null && x.Reader.StudentId.ToLower().Contains(q)) ||
+            AppDbContext.Unaccent(x.Reader.FullName.ToLower()).Contains(q) ||
+            AppDbContext.Unaccent(x.Reader.Email.ToLower()).Contains(q) ||
+            (x.Reader.StudentId != null && AppDbContext.Unaccent(x.Reader.StudentId.ToLower()).Contains(q)) ||
             x.BookCopy.Barcode.ToLower().Contains(q) ||
-            x.BookCopy.Book.Title.ToLower().Contains(q));
+            AppDbContext.Unaccent(x.BookCopy.Book.Title.ToLower()).Contains(q));
     }
 
     private static IQueryable<BorrowRecord> ApplyLoanStatus(IQueryable<BorrowRecord> query, string? status)
@@ -1073,16 +1116,45 @@ public class CirculationRepository : ICirculationRepository
         if (!Enum.TryParse<BorrowStatus>(status, true, out var parsed))
             return query;
 
+        var now = DateTime.UtcNow;
         return parsed switch
         {
             BorrowStatus.Pending => query.Where(x => x.Status == BorrowStatus.Pending),
             BorrowStatus.Approved => query.Where(x => x.Status == BorrowStatus.Approved),
-            BorrowStatus.Borrowed => query.Where(x => x.Status == BorrowStatus.Borrowed),
+            BorrowStatus.Borrowed => query.Where(x => x.Status == BorrowStatus.Borrowed && (x.DueDate == null || x.DueDate >= now)),
             BorrowStatus.Returned => query.Where(x => x.Status == BorrowStatus.Returned),
-            BorrowStatus.Overdue => query.Where(x => x.Status == BorrowStatus.Overdue),
+            BorrowStatus.Overdue => query.Where(x => x.Status == BorrowStatus.Overdue || (x.Status == BorrowStatus.Borrowed && x.DueDate != null && x.DueDate < now)),
             BorrowStatus.Rejected => query.Where(x => x.Status == BorrowStatus.Rejected),
             _ => query
         };
+    }
+
+    private async Task<IReadOnlyList<CirculationLoanDto>> MapStaffLoansAsync(
+        List<BorrowRecord> rows, int finePerDay, CancellationToken ct)
+    {
+        var mapped = (await MapLoansAsync(rows, finePerDay, ct)).ToList();
+        var active = rows.Where(item => item.Status is BorrowStatus.Borrowed or BorrowStatus.Overdue).ToList();
+        if (active.Count == 0) return mapped;
+        var settings = await GetSettingsAsync(ct);
+        var now = DateTime.UtcNow;
+        var bookIds = active.Select(item => item.BookCopy.BookId).Distinct().ToList();
+        var reservations = settings.BlockRenewIfReserved
+            ? await _db.Reservations.AsNoTracking().Where(item => bookIds.Contains(item.BookId))
+                .Select(item => new { item.BookId, item.ReaderId, item.Status, item.ExpiresAt }).ToListAsync(ct)
+            : [];
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (row.Status is not (BorrowStatus.Borrowed or BorrowStatus.Overdue)) continue;
+            var reserved = reservations.Any(item => item.BookId == row.BookCopy.BookId && item.ReaderId != row.ReaderId
+                && (item.Status == CirculationRules.ReservationPending || CirculationRules.IsUnexpiredReadyHold(item.Status, item.ExpiresAt, now)));
+            var reason = CirculationRules.ValidateRenewal(settings, row.RenewalCount, row.DueDate, now,
+                byLibrarian: true, CirculationRules.IsPastDue(row.DueDate, now), reserved,
+                CirculationRules.IsTextbook(row.BookCopy.Book.Categories?.Select(item => item.Name)));
+            reason ??= CirculationRules.MissingRenewalDays(CirculationRules.RenewalDays(settings, row.BookCopy.Book.Language));
+            mapped[index] = mapped[index] with { CanRenew = reason is null, RenewalUnavailableReason = reason };
+        }
+        return mapped;
     }
 
     private async Task<IReadOnlyList<CirculationLoanDto>> MapLoansAsync(
@@ -1113,7 +1185,8 @@ public class CirculationRepository : ICirculationRepository
         var now = DateTime.UtcNow;
         var reference = loan.ReturnDate ?? now;
         var overdueDays = CirculationRules.CalendarOverdueDays(loan.DueDate, reference);
-        var display = overdueDays > 0 && loan.Status != BorrowStatus.Returned ? "Overdue" : loan.Status.ToString();
+        var display = loan.Status is BorrowStatus.Borrowed or BorrowStatus.Overdue
+            && CirculationRules.IsPastDue(loan.DueDate, reference) ? "Overdue" : loan.Status.ToString();
         var categories = loan.BookCopy.Book.Categories?.Select(x => x.Name) ?? [];
         var isTextbook = CirculationRules.IsTextbook(categories);
         return new CirculationLoanDto
@@ -1141,6 +1214,7 @@ public class CirculationRepository : ICirculationRepository
             CopyCondition = loan.BookCopy.Condition.ToString(),
             ReturnCondition = loan.ReturnCondition?.ToString(),
             Notes = loan.Notes,
+            RejectionReason = loan.Status == BorrowStatus.Rejected ? CirculationRules.RejectionReason(loan.Notes) : null,
             SuggestedFine = overdueDays > 0 && finePerDay > 0 ? CirculationRules.OverdueFineAmount(overdueDays, finePerDay) : null,
             HasOpenFine = hasOpenFine,
             HasFine = hasFine,
@@ -1173,6 +1247,7 @@ public class CirculationRepository : ICirculationRepository
             Barcode = fine.BorrowRecord.BookCopy.Barcode,
             Amount = fine.Amount,
             Reason = fine.Reason,
+            FeeType = CirculationRules.IsServiceFeeReason(fine.Reason) ? "ServiceFee" : "Penalty",
             Status = fine.Status.ToString(),
             CreatedAt = fine.CreatedAt,
             PaidAt = fine.PaidAt,

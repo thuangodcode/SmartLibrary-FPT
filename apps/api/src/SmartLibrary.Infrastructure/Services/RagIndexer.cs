@@ -236,24 +236,25 @@ public class RagIndexer : IRagIndexer
             builder.AppendLine($"Cuốn sách \"{book.Title}\" của tác giả {authors} thuộc thể loại {categories}.");
         }
 
-        // 3. Semantic enrichment: add cross-lingual synonyms & keywords
-        var foldedContent = VietnameseText.Fold(builder.ToString());
-        var enrichment = SemanticSynonyms.EnrichForEmbedding(foldedContent);
-        if (!string.IsNullOrWhiteSpace(enrichment))
-        {
-            builder.AppendLine();
-            builder.AppendLine($"Từ khóa ngữ nghĩa: {enrichment}");
-        }
+        // Keep the actual book description before generated enrichment so a
+        // bounded retrieval snippet always includes the facts readers need.
+        var primaryContent = builder.ToString();
 
-        // 4. Category-specific keywords for better cross-lingual matching
+        // 3. Semantic enrichment: add cross-lingual synonyms & keywords
+        var foldedContent = VietnameseText.Fold(primaryContent);
+        var enrichment = SemanticSynonyms.EnrichForEmbedding(foldedContent);
+        var categoryKeywords = new List<(string Category, string Keywords)>();
         foreach (var category in book.Categories)
         {
             var catKeywords = SemanticSynonyms.CategoryKeywords(category.Name);
             if (!string.IsNullOrWhiteSpace(catKeywords))
-            {
-                builder.AppendLine($"Chủ đề liên quan ({category.Name}): {catKeywords}");
-            }
+                categoryKeywords.Add((category.Name, catKeywords));
         }
+
+        if (!string.IsNullOrWhiteSpace(enrichment))
+            builder.AppendLine($"Từ khóa ngữ nghĩa: {enrichment}");
+        foreach (var (category, keywords) in categoryKeywords)
+            builder.AppendLine($"Chủ đề liên quan ({category}): {keywords}");
 
         return (book.Title, builder.ToString().Trim());
     }
@@ -284,11 +285,10 @@ public class RagIndexer : IRagIndexer
         builder.AppendLine($"Mô tả: {policy.Description}");
         builder.AppendLine($"Tham số: {parameters}");
 
-        // Thêm context tự nhiên cho embedding hiểu rõ hơn
+        // Keep embeddings specific to this rule. Shared words such as "mượn",
+        // "gia hạn" and "phí" made unrelated policies nearly indistinguishable.
         builder.AppendLine();
-        builder.AppendLine($"Chính sách \"{policy.Name}\" quy định về {policy.Description}");
-        builder.AppendLine("Từ khóa: chính sách, quy định, thư viện, mượn sách, trả sách, gia hạn, phí phạt, "
-            + "policy, library rules, borrowing, returning, renewal, fine, overdue");
+        builder.AppendLine($"Chính sách \"{policy.Name}\" thuộc nhóm {policy.PolicyType}: {policy.Description}. Tham số áp dụng: {parameters}");
 
         return (title, builder.ToString().Trim());
     }

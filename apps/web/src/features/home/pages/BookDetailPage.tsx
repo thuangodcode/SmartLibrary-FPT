@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Globe2, MapPin, MessageSquareText, Star, UserRound, X } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
@@ -41,9 +41,20 @@ interface MyBookReservation {
   expiresAt: string | null;
 }
 
+const pickupLocalDate = (pickupAt: string) => {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(pickupAt));
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}-${parts.find((part) => part.type === 'day')?.value}`;
+};
+
+const pickupLocalHour = (pickupAt: string) => Number(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23',
+}).format(new Date(pickupAt)));
+
 const BookDetailPage = () => {
   const { bookId = '' } = useParams<{ bookId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -70,7 +81,9 @@ const BookDetailPage = () => {
   });
   const [draft, setDraft] = useState<ReviewDraft>({ reviewId: '', rating: 5, comment: '' });
   const [pickupSlots, setPickupSlots] = useState<PickupSlot[]>([]);
+  const [pickupSlotsVersion, setPickupSlotsVersion] = useState(0);
   const [selectedPickupAt, setSelectedPickupAt] = useState('');
+  const [pickupModalOpen, setPickupModalOpen] = useState(false);
   const [borrowSuccessOpen, setBorrowSuccessOpen] = useState(false);
   const [pickupSlotsError, setPickupSlotsError] = useState<string | null>(null);
   const [loadingPickupSlots, setLoadingPickupSlots] = useState(false);
@@ -87,6 +100,8 @@ const BookDetailPage = () => {
   const myReservation = reservationQuery.data?.find((item) => item.bookId === bookId);
   const hasPendingReservation = myReservation?.status.toLowerCase() === 'pending';
   const hasReadyReservation = myReservation?.status.toLowerCase() === 'ready';
+  const pickupDates = Array.from(new Set(pickupSlots.map((slot) => pickupLocalDate(slot.pickupAt))));
+  const selectedPickupDate = selectedPickupAt ? pickupLocalDate(selectedPickupAt) : '';
 
   useEffect(() => {
     const loadFieldLabels = async () => {
@@ -143,7 +158,7 @@ const BookDetailPage = () => {
     };
     void loadPickupSlots();
     return () => controller.abort();
-  }, [accessToken, isReader]);
+  }, [accessToken, isReader, pickupSlotsVersion]);
 
   const invalidateBookData = async () => {
     await Promise.all([
@@ -154,10 +169,10 @@ const BookDetailPage = () => {
   };
 
   useEffect(() => {
-    if (!borrowSuccessOpen) return;
+    if (!borrowSuccessOpen && !pickupModalOpen) return;
     const previousOverflow = document.body.style.overflow;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setBorrowSuccessOpen(false);
+      if (event.key === 'Escape') { setBorrowSuccessOpen(false); setPickupModalOpen(false); }
     };
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', closeOnEscape);
@@ -165,7 +180,7 @@ const BookDetailPage = () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', closeOnEscape);
     };
-  }, [borrowSuccessOpen]);
+  }, [borrowSuccessOpen, pickupModalOpen]);
 
   const borrowMutation = useMutation({
     mutationFn: async (pickupAt: string) => {
@@ -180,13 +195,18 @@ const BookDetailPage = () => {
         throw new Error(result?.error || `Không gửi được yêu cầu mượn (HTTP ${response.status}).`);
       }
     },
-    onSuccess: async (_data, pickupAt) => {
+    onSuccess: async () => {
       setBorrowSuccessOpen(true);
       await queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] });
       await queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] });
-      setPickupSlots((slots) => slots
-        .map((slot) => slot.pickupAt === pickupAt ? { ...slot, remainingCapacity: slot.remainingCapacity - 1 } : slot)
-        .filter((slot) => slot.remainingCapacity > 0));
+      setPickupSlots((slots) => {
+        const nextSlots = slots
+          .map((slot) => ({ ...slot, remainingCapacity: slot.remainingCapacity - 1 }))
+          .filter((slot) => slot.remainingCapacity > 0);
+        setSelectedPickupAt((current) => (nextSlots.some((s) => s.pickupAt === current) ? current : nextSlots[0]?.pickupAt ?? ''));
+        return nextSlots;
+      });
+      setPickupSlotsVersion((v) => v + 1);
     },
     onError: (error) => showToast({ type: 'error', title: 'Không thể mượn sách', message: error.message }),
   });
@@ -354,24 +374,14 @@ const BookDetailPage = () => {
                 <FavoriteBookButton bookId={book.id} title={book.title} variant="detail" />
                 {(availabilityQuery.data?.canBorrow || hasReadyReservation) && (
                   <>
-                    <label className="book-detail-pickup-label" htmlFor="book-detail-pickup-time">Chọn giờ đến nhận sách</label>
-                    <select
-                      id="book-detail-pickup-time"
-                      className="book-detail-pickup-select"
-                      value={selectedPickupAt}
-                      disabled={loadingPickupSlots || pickupSlots.length === 0}
-                      onChange={(event) => setSelectedPickupAt(event.target.value)}
-                    >
-                      {pickupSlots.length === 0
-                        ? <option value="">{loadingPickupSlots ? 'Đang tải khung giờ…' : 'Không còn khung giờ khả dụng'}</option>
-                        : pickupSlots.map((slot) => (
-                          <option key={slot.pickupAt} value={slot.pickupAt}>
-                            {new Date(slot.pickupAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} · còn {slot.remainingCapacity}/{slot.capacity} lượt
-                          </option>
-                        ))}
-                    </select>
+                    <label className="book-detail-pickup-label">Ngày đến nhận sách</label>
+                    <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupModalOpen(true)} disabled={loadingPickupSlots || pickupSlots.length === 0}>
+                      <CalendarDays size={18} />
+                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
+                      <ArrowRight size={17} />
+                    </button>
                     {pickupSlotsError && <p className="book-detail-pickup-error" role="alert">{pickupSlotsError}</p>}
-                    <p className="book-detail-pickup-note">Thứ 2–6: 09:00–17:00 · Thứ 7: 09:00–15:00 · Khung 30 phút. Nếu không đến trong 30 phút sau lịch hẹn, yêu cầu và bản sao sẽ tự hủy.</p>
+                    <p className="book-detail-pickup-note">Thời gian nhận sách: 08:00–12:00 và 13:00–17:00 · Có thể đặt lịch nhận trong tối đa 2 ngày tới. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
                   </>
                 )}
                 <div className="book-detail-circulation-actions">
@@ -412,7 +422,7 @@ const BookDetailPage = () => {
             ) : user ? (
               <p className="book-detail-role-note">Tính năng mượn sách dành cho tài khoản độc giả.</p>
             ) : (
-              <button type="button" className="book-detail-borrow" onClick={() => navigate('/login')}>Đăng nhập để mượn sách</button>
+              <button type="button" className="book-detail-borrow" onClick={() => navigate(`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`)}>Đăng nhập để mượn sách</button>
             )}
 
             <dl className="book-detail-facts">
@@ -425,7 +435,7 @@ const BookDetailPage = () => {
               {bookFieldLabels.location !== '' && book.copyLocations !== undefined && (
                 <div className="book-detail-fact-location">
                   <dt><MapPin size={16} /> {bookFieldLabels.location || 'Vị trí kệ'}</dt>
-                  <dd>{book.copyLocations.join(' · ') || 'Chưa xếp kệ'}</dd>
+                  <dd>{book.copyLocations[0] || 'Chưa xếp kệ'}</dd>
                 </div>
               )}
               {Object.entries(book.customFields ?? {}).filter((entry) => Boolean(entry[1]?.trim()) && bookFieldLabels[entry[0]] !== '').map(([key, value]) => (
@@ -498,7 +508,7 @@ const BookDetailPage = () => {
           )}
 
           {!isReader && !user && (
-            <p className="book-review-signin"><Link to="/login">Đăng nhập với vai trò độc giả</Link> để đánh giá và bình luận.</p>
+            <p className="book-review-signin"><Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`}>Đăng nhập với vai trò độc giả</Link> để đánh giá và bình luận.</p>
           )}
           {!isReader && user && <p className="book-review-signin">Đánh giá và bình luận dành cho tài khoản độc giả.</p>}
 
@@ -534,6 +544,54 @@ const BookDetailPage = () => {
         </section>
       </main>
       <HomeFooter />
+      {pickupModalOpen && (
+        <div className="book-pickup-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPickupModalOpen(false); }}>
+          <section className="book-pickup-dialog" role="dialog" aria-modal="true" aria-labelledby="book-pickup-title" data-ui="dialog">
+            <button type="button" className="book-pickup-close" onClick={() => setPickupModalOpen(false)} aria-label="Đóng"><X size={20} /></button>
+            <span className="book-pickup-eyebrow">LỊCH NHẬN SÁCH</span>
+            <h2 id="book-pickup-title">Chọn ngày và buổi nhận</h2>
+            <p className="book-pickup-step">1. Chọn ngày có thể đến nhận sách</p>
+            <div className="book-pickup-date-grid">
+              {pickupDates.map((date) => {
+                const dateSlots = pickupSlots.filter((slot) => {
+                  return pickupLocalDate(slot.pickupAt) === date;
+                });
+                const parsed = new Date(`${date}T12:00:00+07:00`);
+                const hasAvailableSession = dateSlots.some((slot) => slot.remainingCapacity > 0);
+                return <button type="button" key={date} disabled={!hasAvailableSession} className={`book-pickup-date${selectedPickupDate === date ? ' is-selected' : ''}`} onClick={() => setSelectedPickupAt(dateSlots.find((slot) => slot.remainingCapacity > 0)?.pickupAt ?? '')}>
+                  <span>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short' }).format(parsed)}</span>
+                  <strong>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit' }).format(parsed)}</strong>
+                  <small>{new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: 'short' }).format(parsed)}</small>
+                </button>;
+              })}
+              {!pickupDates.length && <p className="book-detail-pickup-error">{loadingPickupSlots ? 'Đang tải lịch nhận…' : 'Hiện không còn ngày nhận khả dụng.'}</p>}
+            </div>
+            {selectedPickupDate && <>
+              <p className="book-pickup-step">2. Chọn buổi nhận</p>
+              <div className="book-pickup-session-grid">
+                {(['morning', 'afternoon'] as const).map((period) => {
+                  const slot = pickupSlots.find((item) => {
+                    const date = pickupLocalDate(item.pickupAt);
+                    const hour = pickupLocalHour(item.pickupAt);
+                    return date === selectedPickupDate && (period === 'morning' ? hour < 12 : hour >= 12);
+                  });
+                  const isAvailable = Boolean(slot && slot.remainingCapacity > 0);
+                  const selected = selectedPickupAt === slot?.pickupAt;
+                  return <button type="button" key={period} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
+                    <strong>{period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}</strong>
+                    <span>{period === 'morning' ? '08:00–12:00' : '13:00–17:00'}</span>
+                    {slot && <small>{isAvailable ? `Còn ${slot.remainingCapacity} lượt nhận` : 'Đã hết lượt nhận'}</small>}
+                  </button>;
+                })}
+              </div>
+            </>}
+            <div className="book-pickup-footer">
+              <span>{selectedPickupAt ? 'Đã chọn lịch nhận sách' : 'Vui lòng chọn ngày và buổi nhận'}</span>
+              <button type="button" disabled={!selectedPickupAt} onClick={() => setPickupModalOpen(false)}>Xác nhận lịch</button>
+            </div>
+          </section>
+        </div>
+      )}
       {borrowSuccessOpen && (
         <div className="book-borrow-success-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setBorrowSuccessOpen(false);

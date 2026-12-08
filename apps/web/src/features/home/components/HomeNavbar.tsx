@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+﻿import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr';
 import { Bell, BookOpen, ChevronDown, CircleHelp, Heart, History, LoaderCircle, LogOut, Menu, Moon, Search, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -7,7 +7,7 @@ import smartLibraryLogo from '../../../assets/figma/smartlibrary-logo.png';
 import { useToast } from '../../../components/ui/useToast';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
-import { useAuthStore } from '../../auth/store/useAuthStore';
+import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
 import {
   listInboxNoticePage,
   markAllInboxNoticesRead,
@@ -288,7 +288,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
     const clearSupportUnreadCount = () => setSupportUnreadCount(0);
     const supportHub = new HubConnectionBuilder()
       .withUrl(`${API_BASE_URL}/hubs/support-chat`, {
-        accessTokenFactory: () => accessToken,
+        accessTokenFactory: () => useAuthStore.getState().getAccessToken(),
       })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
@@ -300,7 +300,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
     });
     const notificationHub = new HubConnectionBuilder()
       .withUrl(`${API_BASE_URL}/hubs/notifications`, {
-        accessTokenFactory: () => accessToken,
+        accessTokenFactory: () => useAuthStore.getState().getAccessToken(),
       })
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
@@ -385,6 +385,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
         }
         await loadSupportUnreadCount();
       } catch (caught: unknown) {
+        if (active && await recoverRealtimeSession(caught)) return;
         if (active && attempt === 0) {
           showToast({
             type: 'error',
@@ -468,6 +469,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
                       <strong>{t('header.notifications')}</strong>
                       <span>{t('header.recentUpdates')}</span>
                     </header>
+                    <div className="annual-reader-notifications-list">
                     {notificationError && <p className="annual-reader-notifications-error" role="alert">{notificationError}</p>}
                     {notificationsLoading && !readerNotifications.length ? (
                       <p className="annual-reader-notifications-empty">{t('header.loadingNotifications')}</p>
@@ -500,6 +502,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
                         </article>
                       );
                     })}
+                    </div>
                     {notificationTotalPages > 1 && (
                       <footer className="annual-reader-notifications-pagination">
                         <button type="button" disabled={notificationPage <= 1} onClick={() => setNotificationPage((page) => page - 1)}>{t('header.previous')}</button>
@@ -539,9 +542,10 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
               </button>
               <div className="annual-user-popover" role="menu" aria-label={t('header.accountMenu')}>
                 <Link to="/profile" role="menuitem" onClick={closeMenu}><UserRound size={16} /> {t('header.profile')}</Link>
+                {user.role === 'Reader' && user.isVerified === false && <Link to="/profile" role="menuitem" onClick={closeMenu}><ShieldCheck size={16} /> Xác thực tài khoản</Link>}
                 {user.role === 'Reader' && (
                   <>
-                    <Link to="/support" role="menuitem" onClick={closeMenu}>
+                    <Link to={user.isVerified === false ? '/profile?redirect=%2Fsupport' : '/support'} role="menuitem" onClick={closeMenu}>
                       <CircleHelp size={16} />
                       <span className="annual-support-menu-label">{t('header.support')}</span>
                       {supportUnreadCount > 0 && (
@@ -550,7 +554,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
                         </span>
                       )}
                     </Link>
-                    <Link to="/history" role="menuitem" onClick={closeMenu}><History size={16} /> {t('header.history')}</Link>
+                    <Link to={user.isVerified === false ? '/profile?redirect=%2Fhistory' : '/history'} role="menuitem" onClick={closeMenu}><History size={16} /> {t('header.history')}</Link>
                     <Link to="/favorites" role="menuitem" onClick={closeMenu}><Heart size={16} /> {t('header.favorites')}</Link>
                   </>
                 )}
@@ -569,7 +573,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
             >
               {darkTheme ? <Moon size={18} /> : <Sun size={18} />}
             </button>
-            <Link to="/login" onClick={closeMenu}>{t('header.login')}</Link>
+            <Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} onClick={closeMenu}>{t('header.login')}</Link>
             <Link to="/register" className="annual-action" onClick={closeMenu}>{t('header.register')}</Link>
           </div>
         )}

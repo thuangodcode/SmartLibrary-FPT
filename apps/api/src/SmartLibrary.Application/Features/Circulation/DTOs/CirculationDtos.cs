@@ -1,5 +1,7 @@
 namespace SmartLibrary.Application.Features.Circulation.DTOs;
 
+public sealed record FeeTotalsDto(decimal Paid = 0, decimal Pending = 0, decimal Waived = 0);
+
 public class CirculationStatsDto
 {
     public int Pending { get; init; }
@@ -13,6 +15,10 @@ public class CirculationStatsDto
     public int OverdueDelta { get; init; }
     public decimal UnpaidFines { get; init; }
     public decimal UnpaidFinesDelta { get; init; }
+    public FeeTotalsDto Penalties { get; init; } = new();
+    public FeeTotalsDto ServiceFees { get; init; } = new();
+    public decimal TotalFines { get; init; }
+    public decimal TotalFinesDelta { get; init; }
     public int DueSoon { get; init; }
     public int SuggestedFinePerDay { get; init; }
     public int BorrowDays { get; set; }
@@ -52,6 +58,7 @@ public record CirculationLoanDto
     public string? CoverImageUrl { get; init; }
     public string? CopyCondition { get; init; }
     public string? ReturnCondition { get; init; }
+    public string? RejectionReason { get; init; }
     public string? Notes { get; init; }
     public decimal? SuggestedFine { get; init; }
     public bool HasOpenFine { get; init; }
@@ -62,6 +69,7 @@ public record CirculationLoanDto
     public bool RequiresApproval { get; init; }
     public string? Language { get; init; }
     public decimal? CreatedFineAmount { get; init; }
+    public bool CashPaymentRecorded { get; init; }
     public bool OverdueFineAlreadyExists { get; init; }
     public bool IncidentOpened { get; init; }
     public Guid? IncidentId { get; init; }
@@ -82,6 +90,8 @@ public record CirculationSettings
     public int RenewalDays { get; init; }
     public int RenewalDaysVi { get; init; }
     public int RenewalDaysForeign { get; init; }
+    public int ExternalBorrowFee { get; init; }
+    public int ExternalRenewalFee { get; init; }
     public bool BlockRenewIfOverdue { get; init; }
     public bool BlockRenewIfReserved { get; init; }
     public int SelfRenewBeforeDays { get; init; } = 1;
@@ -194,6 +204,7 @@ public class CirculationFineDto
     public string Barcode { get; init; } = string.Empty;
     public decimal Amount { get; init; }
     public string Reason { get; init; } = string.Empty;
+    public string FeeType { get; init; } = "Penalty";
     public string Status { get; init; } = string.Empty;
     public DateTime CreatedAt { get; init; }
     public DateTime? PaidAt { get; init; }
@@ -261,6 +272,7 @@ public class ReturnLoanRequest
     public string? Condition { get; set; }
     public string? Notes { get; set; }
     public Guid? LoanId { get; set; }
+    public bool PaidNow { get; set; }
 }
 
 public class RecordFineRequest

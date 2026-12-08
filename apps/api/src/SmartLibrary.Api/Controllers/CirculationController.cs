@@ -37,6 +37,19 @@ public class CirculationController : ControllerBase
     public async Task<IActionResult> Stats(CancellationToken ct)
         => Ok(ApiResponse<CirculationStatsDto>.Ok(await _circulation.GetStatsAsync(ct)));
 
+    [HttpGet("public-borrow-limits")]
+    [AllowAnonymous]
+    public async Task<IActionResult> PublicBorrowLimits(CancellationToken ct)
+    {
+        var settings = await _circulation.GetPublicBorrowLimitsAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            maxBooks = settings.MaxBooks,
+            maxBooksStudent = settings.MaxBooksStudent ?? settings.MaxBooks,
+            maxBooksLecturer = settings.MaxBooksLecturer ?? settings.MaxBooks
+        }));
+    }
+
     [HttpGet("loans")]
     public async Task<IActionResult> Loans(
         [FromQuery] string? search,
@@ -57,7 +70,7 @@ public class CirculationController : ControllerBase
     {
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var start = from ?? today;
-        var end = to ?? today.AddDays(30);
+        var end = to ?? today.AddDays(4);
         if (end < start)
             return BadRequest(ApiResponse<object>.Fail("Ngày kết thúc phải sau hoặc bằng ngày bắt đầu."));
 
@@ -84,7 +97,7 @@ public class CirculationController : ControllerBase
             .FirstOrDefaultAsync(ct);
         return Ok(ApiResponse<CirculationDueReminderSettingsDto>.Ok(new(
             settings?.IsEnabled ?? false,
-            settings?.ReminderDays ?? 7,
+            settings?.ReminderDays ?? 4,
             settings?.UpdatedAt ?? DateTime.UtcNow)));
     }
 
@@ -93,8 +106,8 @@ public class CirculationController : ControllerBase
         [FromBody] UpdateCirculationDueReminderSettingsRequest request,
         CancellationToken ct)
     {
-        if (request.ReminderDays is not (7 or 14))
-            return BadRequest(ApiResponse<object>.Fail("Chỉ hỗ trợ nhắc trước 7 hoặc 14 ngày."));
+        if (request.ReminderDays is not (2 or 4 or 7 or 14))
+            return BadRequest(ApiResponse<object>.Fail("Chỉ hỗ trợ nhắc trước 2, 4, 7 hoặc 14 ngày."));
 
         var settings = await _db.CirculationReminderSettings
             .OrderBy(item => item.UpdatedAt)
@@ -160,6 +173,8 @@ public class CirculationController : ControllerBase
                 : loan.OverdueDays > 0
                     ? $"Đã trả sách quá hạn {loan.OverdueDays} ngày. Chưa lập phí vì chưa cấu hình mức phạt quá hạn."
                     : "Đã ghi nhận trả sách.";
+        if (loan.CashPaymentRecorded)
+            message += " Đã ghi nhận thanh toán phí quá hạn bằng tiền mặt.";
         return Ok(ApiResponse<CirculationLoanDto>.Ok(loan, new { message }));
     }
 
@@ -214,8 +229,8 @@ public class CirculationController : ControllerBase
         => Ok(ApiResponse<IReadOnlyList<CirculationLoanDto>>.Ok(await _circulation.GetOverdueAsync(ct)));
 
     [HttpGet("fines")]
-    public async Task<IActionResult> Fines([FromQuery] string? search, [FromQuery] string? status, CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<CirculationFineDto>>.Ok(await _circulation.GetFinesAsync(search, status, ct)));
+    public async Task<IActionResult> Fines([FromQuery] string? search, [FromQuery] string? status, CancellationToken ct, [FromQuery] string? feeType = null)
+        => Ok(ApiResponse<IReadOnlyList<CirculationFineDto>>.Ok(await _circulation.GetFinesAsync(search, status, ct, feeType: feeType)));
 
     [HttpPost("fines")]
     public async Task<IActionResult> RecordFine([FromBody] RecordFineRequest request, CancellationToken ct)

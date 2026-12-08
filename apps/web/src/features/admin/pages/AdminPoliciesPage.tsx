@@ -24,12 +24,12 @@ import {
   formFromDetail,
   formatDateTime,
   orderedChips,
-  paramHint,
   paramKind,
   paramLimits,
   isVisiblePolicyParameter,
   isMoneyPolicyParameter,
   policyParameterLabel,
+  policyFeeWarning,
   policyHref,
   usePolicyClient,
   validatePolicyForm,
@@ -641,13 +641,13 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
               <h1>{mode === 'edit' ? 'Chỉnh sửa chính sách' : 'Thêm chính sách'}</h1>
               <p>{mode === 'edit' ? `Sửa số ngày, mức phí rồi bấm Lưu thay đổi. Dữ liệu được ghi vào database và dùng cho lượt mượn mới.` : 'Nhập số ngày mượn, mức phí hoặc hạn mức tương ứng danh mục đã chọn.'}</p>
             </div>
-            <button type="button" className="pol-btn" onClick={cancel} disabled={saving}><ArrowLeft size={16} /> Hủy</button>
+            <button type="button" className="pol-btn" onClick={cancel} disabled={saving}><ArrowLeft size={16} /> Quay lại</button>
           </header>
           <div className="pol-form-grid">
             <label>Tên chính sách<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
             <label>
               Danh mục chính sách
-              <select value={form.policyType} disabled={mode === 'edit'} onChange={(e) => onTypeChange(e.target.value as PolicyType)}>
+              <select value={form.policyType} onChange={(e) => onTypeChange(e.target.value as PolicyType)}>
                 {Object.entries(TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </label>
@@ -661,13 +661,16 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
             )}
             <label className="pol-form-wide">Mô tả / lưu ý<textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
           </div>
+          {form.policyType === 'FineFee' && <p className="pol-field-hint">Hai mức bồi thường cố định: hư nhẹ và hư nặng/mất sách. Thay đổi chỉ áp dụng khi lập phí mới; số tiền trên khoản phí đã lập được giữ nguyên.</p>}
+          {form.policyType === 'BorrowDuration' && <p className="pol-field-hint">Phí mượn ngoài trường áp dụng cho mỗi lượt mượn của độc giả External; Student và Lecturer được miễn. Thay đổi mức phí chỉ áp dụng cho lượt mượn phát sinh sau khi policy có hiệu lực.</p>}
+          {policyFeeWarning(form.policyType, form.parameters) && <p className="pol-empty--error" role="alert">{policyFeeWarning(form.policyType, form.parameters)}</p>}
+          {form.policyType === 'Renewal' && <p className="pol-field-hint">Phí gia hạn ngoài trường áp dụng mỗi lần cho độc giả External; Student và Lecturer được miễn. Thay đổi chỉ áp dụng cho lần gia hạn mới. “Không gia hạn khi quá hạn” áp dụng cho cả độc giả và thủ thư; hạn trả tính theo ngày Việt Nam.</p>}
           <h2 className="pol-section-title">Cấu hình chính sách · {TYPE_LABELS[form.policyType]}</h2>
           <div className="pol-form-grid">
             {form.parameters.map((p, idx) => {
               const kind = paramKind(p.key);
               const isMoney = isMoneyPolicyParameter(p.key);
               const limits = paramLimits(p.key);
-              const hint = paramHint(p.key);
               return (
                 <label key={p.key}>
                   {policyParameterLabel(form.policyType, p.key, p.label)}
@@ -691,7 +694,6 @@ function PolicyForm({ mode }: { mode: 'create' | 'edit' }) {
                   ) : (
                     <input value={p.value} onChange={(e) => setParam(idx, e.target.value)} />
                   )}
-                  {hint ? <span className="pol-field-hint">{hint}</span> : null}
                 </label>
               );
             })}

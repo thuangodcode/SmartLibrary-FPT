@@ -1,5 +1,7 @@
 .circ-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 18px;
   color: #1f2937;
 }
@@ -47,12 +49,14 @@
 .circ-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
   gap: 14px;
 }
 
 .circ-stat {
   display: flex;
   gap: 12px;
+  min-width: 0;
   min-height: 108px;
   padding: 16px;
   border: 1px solid #edf0f5;
@@ -61,7 +65,8 @@
   box-shadow: 0 8px 20px rgb(15 23 42 / 4%);
 }
 
-.circ-stat span {
+
+.circ-stat > span {
   width: 36px;
   height: 36px;
   display: grid;
@@ -80,11 +85,21 @@
   font-weight: 650;
 }
 
-.circ-stat strong {
+.circ-stat > div > strong {
   display: block;
   margin: 4px 0 6px;
   font-size: 26px;
   letter-spacing: -.03em;
+}
+
+.circ-stat > div > strong .circ-stat__unit {
+  display: inline !important;
+  margin-left: 4px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
 .circ-stat em {
@@ -94,13 +109,31 @@
 }
 
 .circ-stat--borrow { background: #fff7ed; }
-.circ-stat--borrow span { color: #c2410c; background: #ffedd5; }
+.circ-stat--borrow > span { color: #c2410c; background: #ffedd5; }
 .circ-stat--return { background: #f0fdf4; }
-.circ-stat--return span { color: #15803d; background: #dcfce7; }
+.circ-stat--return > span { color: #15803d; background: #dcfce7; }
 .circ-stat--overdue { background: #eff6ff; }
-.circ-stat--overdue span { color: #1d4ed8; background: #dbeafe; }
+.circ-stat--overdue > span { color: #1d4ed8; background: #dbeafe; }
 .circ-stat--fine { background: #fff1f2; }
-.circ-stat--fine span { color: #be123c; background: #ffe4e6; }
+.circ-stat--fine > span { color: #be123c; background: #ffe4e6; }
+
+/* Scope icon and headline styles to their own elements, not nested fee rows. */
+.circ-stat > div { min-width: 0; flex: 1; }
+.circ-stat > span { flex: 0 0 36px; }
+.circ-stat[role="link"] { cursor: pointer; }
+.circ-stat[role="link"]:focus-visible { outline: 3px solid #fb923c; outline-offset: 3px; }
+.circ-stat--fine { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px 12px; }
+.circ-stat--fine > div > strong { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.circ-fee-breakdown { grid-column: 1 / -1; min-width: 0; padding-top: 10px; border-top: 1px solid rgb(190 24 60 / 14%); }
+.circ-fee-breakdown__heading { margin: 0 0 6px; color: #881337; font-size: 12px; font-weight: 650; }
+.circ-fee-breakdown__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 3px 8px; padding: 6px 0; }
+.circ-fee-breakdown__row > span { min-width: 0; color: #475569; font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+.circ-fee-breakdown__row > strong,
+.circ-fee-breakdown__waived > strong { margin: 0; color: #17211b; font-size: 13px; font-weight: 650; letter-spacing: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.circ-stat .circ-fee-breakdown__row > small { grid-column: 1 / -1; color: #64748b; font-size: 11px; font-weight: 400; }
+.circ-fee-breakdown__row > small b { color: #9f1239; font-weight: 600; }
+.circ-fee-breakdown__waived { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-top: 6px; color: #64748b; font-size: 12px; }
+
 
 .circ-tabs {
   display: flex;
@@ -566,7 +599,7 @@
   font-size: 14px;
 }
 
-.circ-page--overdue .circ-stat strong {
+.circ-page--overdue .circ-stat > div > strong {
   font-size: 28px;
 }
 
@@ -797,7 +830,7 @@
   font-size: 12px;
 }
 
-.circ-page--loans .circ-stat strong {
+.circ-page--loans .circ-stat > div > strong {
   margin: 0;
   font-size: 21px;
 }
@@ -1301,7 +1334,7 @@
     padding: 8px 10px;
   }
 
-  .circ-page--loans .circ-stat strong {
+  .circ-page--loans .circ-stat > div > strong {
     font-size: 19px;
   }
 
@@ -2485,3 +2518,23 @@
   }
 }
 
+
+.pickup-session-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .circ-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .circ-stats { grid-template-columns: 1fr; }
+}

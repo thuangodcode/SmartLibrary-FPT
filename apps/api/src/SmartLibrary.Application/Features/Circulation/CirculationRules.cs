@@ -9,6 +9,20 @@ namespace SmartLibrary.Application.Features.Circulation;
 /// </summary>
 public static class CirculationRules
 {
+    public static string RejectionReason(string? notes)
+    {
+        const string marker = "Yêu cầu bị từ chối/hủy bởi thủ thư.";
+        var index = notes?.LastIndexOf(marker, StringComparison.Ordinal) ?? -1;
+        if (index >= 0)
+        {
+            var reason = notes![(index + marker.Length)..].Trim();
+            return string.IsNullOrWhiteSpace(reason) ? "Thủ thư chưa ghi lý do." : reason;
+        }
+        if (notes?.Contains("Tự hủy vì độc giả không đến", StringComparison.Ordinal) == true)
+            return "Đã hết thời gian nhận sách theo lịch hẹn.";
+        return "Chưa có lý do được ghi nhận.";
+    }
+
     public const string OverdueReasonPrefix = "Phạt quá hạn";
     public const string CompensationLostPrefix = "Bồi thường mất sách";
     public const string CompensationDamagePrefix = "Bồi thường hư hỏng";
@@ -25,7 +39,7 @@ public static class CirculationRules
 
     /// <summary>
     /// UTC instant of 00:00 on the Vietnam calendar date that contains <paramref name="utc"/>.
-    /// A due timestamp is overdue once it is strictly before this instant on a later library day.
+    /// Used for calendar-day fee calculation and date filters; overdue status uses the exact deadline.
     /// </summary>
     public static DateTime StartOfLibraryDateUtc(DateTime utc)
     {
@@ -39,8 +53,24 @@ public static class CirculationRules
         return TimeZoneInfo.ConvertTimeToUtc(localMidnight, LibraryTimeZone());
     }
 
-    public static bool IsPastDueOnLibraryCalendar(DateTime? dueUtc, DateTime nowUtc)
-        => CalendarOverdueDays(dueUtc, nowUtc) > 0;
+    // The deadline controls status; fees still start on the next Vietnam calendar day.
+    public static bool IsPastDue(DateTime? dueUtc, DateTime nowUtc)
+        => dueUtc.HasValue && NormalizeUtc(nowUtc) > NormalizeUtc(dueUtc.Value);
+
+    public static DateTime StartOfLibraryWeekUtc(DateTime utc)
+    {
+        var today = LibraryDate(utc);
+        var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+        return StartOfLibraryDateUtc(DateOnly.FromDateTime(monday));
+    }
+
+    public const string BorrowServiceFeeReason = "Phí mượn sách";
+    public const string RenewalServiceFeeReason = "Phí gia hạn sách";
+    public static bool IsServiceFeeReason(string? reason)
+        => reason is BorrowServiceFeeReason or RenewalServiceFeeReason;
+
+    public static bool IsMorningDue(DateTime dueUtc)
+        => TimeZoneInfo.ConvertTimeFromUtc(NormalizeUtc(dueUtc), LibraryTimeZone()).TimeOfDay <= TimeSpan.FromHours(12);
 
     public static int CalendarOverdueDays(DateTime? dueUtc, DateTime returnedUtc)
     {
@@ -95,6 +125,12 @@ public static class CirculationRules
         return BorrowDays(settings, language);
     }
 
+    public static decimal ServiceFee(CirculationSettings settings, ReaderType? readerType, bool renewal)
+    {
+        if ((readerType ?? ReaderType.External) != ReaderType.External) return 0m;
+        return renewal ? settings.ExternalRenewalFee : settings.ExternalBorrowFee;
+    }
+
     public static string? MissingBorrowDays(int days)
         => days <= 0
             ? "Chưa cấu hình thời hạn mượn. Admin hãy vào Chính sách > Thời hạn mượn và đặt số ngày."
@@ -122,22 +158,26 @@ public static class CirculationRules
     {
         var zone = LibraryTimeZone();
         var today = TimeZoneInfo.ConvertTime(now, zone).Date;
-        var slotMinutes = Math.Max(1, settings.PickupSlotMinutes);
-        var capacity = Math.Max(1, settings.PickupCapacityPerSlot);
+        var capacity = settings.PickupCapacityPerSlot;
         var slots = new List<DateTimeOffset>();
 
-        for (var offset = 0; offset < Math.Max(1, settings.PickupDaysAhead); offset++)
+        var maxDaysAhead = Math.Clamp(settings.PickupDaysAhead, 0, 2);
+        for (var offset = 0; offset <= maxDaysAhead; offset++)
         {
             var date = today.AddDays(offset);
             if (date.DayOfWeek == DayOfWeek.Sunday) continue;
-            var start = date.AddHours(9);
-            var end = date.AddHours(date.DayOfWeek == DayOfWeek.Saturday ? 15 : 17);
-            for (var local = start; local.AddMinutes(slotMinutes) <= end; local = local.AddMinutes(slotMinutes))
+
+            // Mỗi ngày có hai buổi nhận: sáng 08:00–12:00 và chiều 13:00–17:00.
+            foreach (var (startHour, endHour) in new[] { (8, 12), (13, 17) })
             {
-                var localTime = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
-                var pickupAt = new DateTimeOffset(localTime, zone.GetUtcOffset(localTime));
-                if (pickupAt <= now) continue;
-                slots.Add(pickupAt);
+                var pickupLocal = DateTime.SpecifyKind(date.AddHours(startHour), DateTimeKind.Unspecified);
+                var pickupAt = new DateTimeOffset(pickupLocal, zone.GetUtcOffset(pickupLocal));
+                var sessionEndLocal = DateTime.SpecifyKind(date.AddHours(endHour), DateTimeKind.Unspecified);
+                var sessionEnd = new DateTimeOffset(sessionEndLocal, zone.GetUtcOffset(sessionEndLocal));
+                if (capacity > 0 && now < sessionEnd)
+                {
+                    slots.Add(pickupAt);
+                }
             }
         }
 
@@ -146,6 +186,31 @@ public static class CirculationRules
 
     public static bool IsPickupSlot(CirculationSettings settings, DateTimeOffset pickupAt, DateTimeOffset now)
         => PickupSlots(settings, now).Any(slot => slot.PickupAt == pickupAt);
+
+    public static bool IsMorning(DateTime timeUtc)
+    {
+        var local = TimeZoneInfo.ConvertTimeFromUtc(timeUtc, LibraryTimeZone());
+        return local.Hour < 12;
+    }
+
+    public static DateTime CalculateDueDate(DateTime baseDateUtc, int borrowDays, bool isMorning)
+    {
+        var zone = LibraryTimeZone();
+        var baseDateLocal = TimeZoneInfo.ConvertTimeFromUtc(baseDateUtc, zone);
+        var dueDay = baseDateLocal.Date.AddDays(borrowDays);
+        // Buổi sáng: hạn trả trước 12h00; Buổi chiều: hạn trả trước 17h00
+        var dueLocal = dueDay.AddHours(isMorning ? 12 : 17);
+        return TimeZoneInfo.ConvertTimeToUtc(dueLocal, zone);
+    }
+
+    public static DateTime GetPickupDeadlineUtc(DateTime pickupAtUtc)
+    {
+        var zone = LibraryTimeZone();
+        var local = TimeZoneInfo.ConvertTimeFromUtc(pickupAtUtc, zone);
+        var endHour = local.Hour < 12 ? 12 : 17;
+        var endLocal = local.Date.AddHours(endHour);
+        return TimeZoneInfo.ConvertTimeToUtc(endLocal, zone);
+    }
 
     public static bool IsOpenReservation(string? status)
         => status is ReservationPending or ReservationReady;
@@ -171,20 +236,26 @@ public static class CirculationRules
         bool isTextbook,
         bool hasUnpaidFines = false)
     {
+        if (settings.BlockRenewIfOverdue && isOverdue)
+            return CalendarOverdueDays(dueUtc, nowUtc) > 0
+                ? $"Sách đã quá hạn {CalendarOverdueDays(dueUtc, nowUtc)} ngày. Cần nhận trả để chốt phí quá hạn."
+                : "Sách đã qua giờ hạn trả. Chưa tính phí quá hạn trong cùng ngày; cần nhận trả trước khi tiếp tục.";
         if (!byLibrarian && settings.RestrictIfUnpaid && hasUnpaidFines)
             return "Còn phí chưa thanh toán nên chưa được tự gia hạn.";
         if (settings.MaxRenewals is null)
             return "Chưa cấu hình chính sách gia hạn. Vào Quản trị > Chính sách để thiết lập số lần gia hạn.";
         if (renewalCount >= settings.MaxRenewals.Value)
             return $"Đã hết số lần gia hạn ({settings.MaxRenewals.Value}).";
-        if (settings.BlockRenewIfOverdue && isOverdue)
-            return "Không gia hạn khi sách đang quá hạn (theo chính sách).";
         if (settings.BlockRenewIfReserved && hasReservation)
             return "Không gia hạn vì đang có độc giả khác đặt trước (theo chính sách).";
         if (isTextbook && settings.TextbookRequiresApproval && !byLibrarian)
             return "Giáo trình theo học kỳ cần thủ thư phê duyệt gia hạn.";
         if (!byLibrarian && !InSelfRenewWindow(dueUtc, nowUtc, settings))
-            return "Ngoài cửa sổ tự gia hạn (mặc định 1 ngày trước hạn đến 1 ngày sau hạn, có thể cấu hình).";
+            return settings.BlockRenewIfOverdue
+                ? settings.SelfRenewBeforeDays <= 0
+                    ? "Ngoài cửa sổ tự gia hạn. Chỉ tự gia hạn trong ngày hạn trả; quá hạn cần nhận trả để chốt phí."
+                    : $"Ngoài cửa sổ tự gia hạn. Chỉ tự gia hạn từ {settings.SelfRenewBeforeDays} ngày trước hạn đến giờ hạn trả."
+                : $"Ngoài cửa sổ tự gia hạn: từ {Math.Max(0, settings.SelfRenewBeforeDays)} ngày trước đến {Math.Max(0, settings.SelfRenewAfterDays)} ngày sau hạn trả (theo chính sách).";
         return null;
     }
 

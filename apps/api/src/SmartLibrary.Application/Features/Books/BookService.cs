@@ -127,6 +127,8 @@ public class BookService
         {
             return Result<BookDto>.Failure("Số lượng bản sao phải từ 1 đến 500.");
         }
+        if (form.Price is null or < 0 or > 1_000_000_000_000m)
+            return Result<BookDto>.Failure("Giá tiền phải từ 0 đến 1.000.000.000.000 đồng.");
 
         var copies = form.TotalCopies;
         var location = string.IsNullOrWhiteSpace(form.Location) ? null : form.Location.Trim();
@@ -184,6 +186,7 @@ public class BookService
             PublishedYear = form.PublishedYear,
             Language = string.IsNullOrWhiteSpace(form.Language) ? "vi" : form.Language.Trim(),
             PageCount = form.PageCount,
+            Price = form.Price,
             TotalCopies = copies,
             AvailableCopies = shelfQuantity,
             AverageRating = 0m,
@@ -275,55 +278,63 @@ public class BookService
             return Result<BookDto>.Failure("Vị trí lưu trữ không được vượt quá 255 ký tự.");
         }
         var requestedTotalCopies = form.TotalCopies ?? book.TotalCopies;
+        if (form.Price is < 0 or > 1_000_000_000_000m)
+            return Result<BookDto>.Failure("Giá tiền phải từ 0 đến 1.000.000.000.000 đồng.");
         if (requestedTotalCopies is < 1 or > 500)
         {
             return Result<BookDto>.Failure("Số lượng bản sao phải từ 1 đến 500.");
         }
 
         var activeCopies = book.Copies.Where(copy => !copy.IsDeleted).ToList();
-        var copyCountDifference = requestedTotalCopies - activeCopies.Count;
-        if (copyCountDifference < 0)
+        if (form.TotalCopies.HasValue && form.TotalCopies.Value != book.TotalCopies)
         {
-            var removableCopies = activeCopies
-                .Where(copy => copy.IsAvailable)
-                .OrderByDescending(copy => copy.CreatedAt)
-                .Take(-copyCountDifference)
-                .ToList();
-            if (removableCopies.Count != -copyCountDifference)
+            var copyCountDifference = requestedTotalCopies - activeCopies.Count;
+            if (copyCountDifference < 0)
             {
-                return Result<BookDto>.Failure(
-                    "Không thể giảm số lượng xuống dưới số bản sao hiện có thể thu hồi. Kiểm tra các bản sao đang mượn hoặc không khả dụng.");
-            }
-
-            foreach (var copy in removableCopies)
-            {
-                copy.IsDeleted = true;
-            }
-        }
-        else if (copyCountDifference > 0)
-        {
-            var nextCopyNumber = await _bookRepository.GetNextCopyNumberAsync(id, book.Code, ct);
-            // Newly added copies enter the warehouse; shelf placement is managed per copy.
-            const string? locationForNewCopies = null;
-
-            for (var index = 0; index < copyCountDifference; index++)
-            {
-                var copy = new BookCopy
+                var removableCopies = activeCopies
+                    .Where(copy => copy.IsAvailable)
+                    .OrderByDescending(copy => copy.CreatedAt)
+                    .Take(-copyCountDifference)
+                    .ToList();
+                if (removableCopies.Count != -copyCountDifference)
                 {
-                    Id = Guid.NewGuid(),
-                    BookId = book.Id,
-                    Barcode = $"{book.Code}-{nextCopyNumber + index:D2}",
-                    Condition = BookCondition.New,
-                    Location = locationForNewCopies,
-                    IsAvailable = true,
-                    IsDeleted = false
-                };
-                book.Copies.Add(copy);
-                activeCopies.Add(copy);
+                    return Result<BookDto>.Failure(
+                        "Không thể giảm số lượng xuống dưới số bản sao hiện có thể thu hồi. Kiểm tra các bản sao đang mượn hoặc không khả dụng.");
+                }
+
+                foreach (var copy in removableCopies)
+                {
+                    copy.IsDeleted = true;
+                }
             }
+            else if (copyCountDifference > 0)
+            {
+                var nextCopyNumber = await _bookRepository.GetNextCopyNumberAsync(id, book.Code, ct);
+                // Newly added copies enter the warehouse; shelf placement is managed per copy.
+                const string? locationForNewCopies = null;
+
+                for (var index = 0; index < copyCountDifference; index++)
+                {
+                    var copy = new BookCopy
+                    {
+                        Id = Guid.NewGuid(),
+                        BookId = book.Id,
+                        Barcode = $"{book.Code}-{nextCopyNumber + index:D2}",
+                        Condition = BookCondition.New,
+                        Location = locationForNewCopies,
+                        IsAvailable = true,
+                        IsDeleted = false
+                    };
+                    book.Copies.Add(copy);
+                    // The assigned GUID must be tracked as an INSERT, not an UPDATE of an existing copy.
+                    await _unitOfWork.Repository<BookCopy>().AddAsync(copy, ct);
+                    activeCopies.Add(copy);
+                }
+            }
+
+            book.TotalCopies = requestedTotalCopies;
         }
 
-        book.TotalCopies = requestedTotalCopies;
         book.AvailableCopies = activeCopies.Count(copy => !copy.IsDeleted && copy.IsAvailable && copy.Location is not null && copy.Condition is not (SmartLibrary.Domain.Enums.BookCondition.Damaged or SmartLibrary.Domain.Enums.BookCondition.Lost));
 
         book.Title = form.Title.Trim();
@@ -334,6 +345,7 @@ public class BookService
         book.PublishedYear = form.PublishedYear;
         book.Language = string.IsNullOrWhiteSpace(form.Language) ? "vi" : form.Language.Trim();
         book.PageCount = form.PageCount;
+        if (form.Price.HasValue) book.Price = form.Price.Value;
         if (form.RemoveCoverImage)
         {
             book.CoverImageUrl = null;

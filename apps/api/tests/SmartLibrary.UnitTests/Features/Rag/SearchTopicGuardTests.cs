@@ -150,6 +150,15 @@ public class SearchTopicGuardTests
     }
 
     [Fact]
+    public void BookSearchIntent_KeepsNamedBooksWhenUserWantsToBorrowOrReserveThem()
+    {
+        SearchTopicGuard.IsBookSearch("Tôi muốn mượn sách Clean Code").Should().BeTrue();
+        SearchTopicGuard.IsPolicyQuestion("Tôi muốn mượn sách Clean Code").Should().BeFalse();
+        SearchTopicGuard.IsBookSearch("Đặt trước cuốn Python cơ bản").Should().BeTrue();
+        SearchTopicGuard.IsBookSearch("Tôi được mượn tối đa bao nhiêu cuốn?").Should().BeFalse();
+    }
+
+    [Fact]
     public void ForeignLanguageCategory_IsNotAVagueLanguageQuestion()
     {
         SearchTopicGuard.Parse("sách liên quan đến ngoại ngữ").NeedsClarification.Should().BeFalse();
@@ -282,5 +291,51 @@ public class SearchTopicGuardTests
                 null,
                 "en")
             .Should().BeTrue();
+    }
+
+    [Fact]
+    public void BorrowingCostQuestion_OnlyMatchesBorrowingCostPolicy()
+    {
+        const string query = "Hiện tại mượn sách có tốn chi phí gì không";
+
+        SearchTopicGuard.IsPolicyQuestion(query).Should().BeTrue();
+        SearchTopicGuard.RelevantPolicyTypes(query).Should().ContainSingle().Which.Should().Be("BorrowDuration");
+        SearchTopicGuard.MatchesPolicyType(query, "Nhóm: BorrowLimit\nMô tả: Được mượn tối đa năm cuốn")
+            .Should().BeFalse();
+        SearchTopicGuard.MatchesPolicyType(query, "Nhóm: BorrowDuration\nMô tả: Sinh viên không mất phí mượn sách")
+            .Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("Nếu sách hư hỏng thì sao", "FineFee")]
+    [InlineData("Tôi làm mất sách thì bị gì", "Compensation")]
+    [InlineData("Làm sao để tôi trả sách", "ReturnRule")]
+    [InlineData("Mượn sách có tốn phí không", "BorrowDuration")]
+    [InlineData("Gia hạn sách có mất phí không", "Renewal")]
+    public void PolicyQuestions_AreClassifiedByTheRequestedSubject(string query, string expectedPolicyType)
+    {
+        SearchTopicGuard.IsPolicyQuestion(query).Should().BeTrue();
+        SearchTopicGuard.IsBookSearch(query).Should().BeFalse();
+        SearchTopicGuard.RelevantPolicyTypes(query).Should().Contain(expectedPolicyType);
+    }
+
+    [Theory]
+    [InlineData("Nếu sách hư hỏng thì sao")]
+    [InlineData("Còn nếu bị mất thì sao")]
+    [InlineData("Tôi phải làm gì nếu trễ hạn")]
+    public void PolicyFollowUps_AreMarkedForContextResolution(string query)
+    {
+        SearchTopicGuard.IsPolicyFollowUp(query).Should().BeTrue();
+        SearchTopicGuard.IsFollowUpQuestion(query).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("Tôi muốn tìm sách công nghệ thông tin")]
+    [InlineData("Tìm sách tiếng Nhật chuyên ngành công nghệ thông tin.")]
+    [InlineData("Tôi muốn tìm tài liệu về mạch điện và phần mềm.")]
+    public void CatalogQueriesContainingCommonSubstrings_AreNotPolicyFollowUps(string query)
+    {
+        SearchTopicGuard.IsPolicyFollowUp(query).Should().BeFalse();
+        SearchTopicGuard.IsPolicyQuestion(query).Should().BeFalse();
     }
 }

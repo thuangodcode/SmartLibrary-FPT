@@ -23,9 +23,17 @@ import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { parseApiResponse } from '../../../lib/api';
 import type { CategoryItem } from './LibrarianCategoriesPage';
+import { CopyQrDialog, type CopyQrLabel } from '../components/CopyQrDialog';
 import './LibrarianBookDetailPage.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5278';
+
+const formatVndInput = (value: string) => {
+  const digits = value.replace(/\D/g, '');
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+const parseVndInput = (value: string) => value.replace(/\D/g, '');
 
 export interface BookDetailData {
   id: string;
@@ -37,6 +45,7 @@ export interface BookDetailData {
   coverImageUrl?: string | null;
   publishedYear?: number | null;
   language?: string;
+  price: number;
   totalCopies: number;
   availableCopies: number;
   averageRating: number;
@@ -88,6 +97,7 @@ const LibrarianBookDetailPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [book, setBook] = useState<BookDetailData | null>(null);
+  const [qrCopy, setQrCopy] = useState<CopyQrLabel | null>(null);
   const [copies, setCopies] = useState<BookCopyItem[]>([]);
   const [copiesLoading, setCopiesLoading] = useState(true);
   const [copiesError, setCopiesError] = useState<string | null>(null);
@@ -112,6 +122,7 @@ const LibrarianBookDetailPage: React.FC = () => {
   const [editLanguage, setEditLanguage] = useState('vi');
   const [editCustomLanguage, setEditCustomLanguage] = useState('');
   const [editTotalCopies, setEditTotalCopies] = useState(1);
+  const [editPrice, setEditPrice] = useState('0');
   const [editCategoryIds, setEditCategoryIds] = useState<string[]>([]);
   const [editDescription, setEditDescription] = useState('');
   const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
@@ -219,6 +230,7 @@ const LibrarianBookDetailPage: React.FC = () => {
     setEditLanguage(book.language && knownLanguages.includes(book.language) ? book.language : 'custom');
     setEditCustomLanguage(book.language && !knownLanguages.includes(book.language) ? book.language : '');
     setEditTotalCopies(book.totalCopies);
+    setEditPrice(formatVndInput(String(book.price ?? 0)));
     setEditDescription(book.description || '');
     setEditCoverFile(null);
     setEditCoverPreview(book.coverImageUrl || null);
@@ -283,6 +295,7 @@ const LibrarianBookDetailPage: React.FC = () => {
       }
       formData.append('Language', language);
       formData.append('TotalCopies', String(editTotalCopies));
+      formData.append('Price', parseVndInput(editPrice) || '0');
       if (editCategoryIds.length === 0) throw new Error('Vui lòng chọn ít nhất một danh mục.');
       editCategoryIds.forEach(categoryId => formData.append('CategoryIds', categoryId));
       if (editDescription.trim()) formData.append('Description', editDescription.trim());
@@ -303,6 +316,12 @@ const LibrarianBookDetailPage: React.FC = () => {
         throw new Error(json?.error || json?.message || 'Không thể cập nhật đầu sách.');
       }
 
+      const savedBook = (json?.data ?? json?.Data) as BookDetailData | undefined;
+      if (!savedBook || Number(savedBook.price) !== Number(parseVndInput(editPrice) || 0)) {
+        throw new Error('Máy chủ chưa xác nhận giá mới đã được lưu. Vui lòng tải lại trang và kiểm tra cấu hình database/migration.');
+      }
+      setBook(savedBook);
+
       showToast({
         type: 'success',
         title: 'Cập nhật thành công',
@@ -310,7 +329,7 @@ const LibrarianBookDetailPage: React.FC = () => {
       });
 
       setIsEditModalOpen(false);
-      fetchBookDetails();
+      void fetchBookDetails();
       setCopiesPage(1);
       setCopiesRefreshKey((current) => current + 1);
     } catch (err: unknown) {
@@ -495,7 +514,9 @@ const LibrarianBookDetailPage: React.FC = () => {
               <span>
                 {book.availableCopies > 0
                   ? `${book.availableCopies} / ${book.totalCopies} cuốn sẵn sàng cho mượn`
-                  : 'Hiện đang mượn hết'}
+                  : book.totalCopies > 0
+                    ? 'Chưa có bản sẵn sàng trên kệ'
+                    : 'Chưa có bản sao'}
               </span>
             </span>
           </div>
@@ -544,6 +565,11 @@ const LibrarianBookDetailPage: React.FC = () => {
             </div>
 
             <div className="lib-book-meta-card">
+              <span className="lib-book-meta-label">Giá tiền cuốn sách</span>
+              <span className="lib-book-meta-value">{new Intl.NumberFormat('vi-VN').format(book.price ?? 0)} đ</span>
+            </div>
+
+            <div className="lib-book-meta-card">
               <span className="lib-book-meta-label">Đánh giá</span>
               <span className="lib-book-meta-value">
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#f59e0b' }}>
@@ -569,6 +595,7 @@ const LibrarianBookDetailPage: React.FC = () => {
         )}
       </section>
 
+      <CopyQrDialog copy={qrCopy} onClose={() => setQrCopy(null)} />
       <section className="lib-book-copies-panel">
         <div className="lib-book-copies-heading">
           <div>
@@ -591,7 +618,7 @@ const LibrarianBookDetailPage: React.FC = () => {
             <div className="lib-book-copies-table-wrap">
               <table className="lib-book-copies-table">
                 <thead>
-                  <tr><th>ID bản sao sách</th><th>Trạng thái</th><th>Vị trí kệ</th></tr>
+                  <tr><th>ID bản sao sách</th><th>Trạng thái</th><th>Vị trí kệ</th><th>Mã QR</th></tr>
                 </thead>
                 <tbody>
                   {copies.map((copy) => {
@@ -601,6 +628,7 @@ const LibrarianBookDetailPage: React.FC = () => {
                         <td><code>{copy.barcode}</code></td>
                         <td><span className={`lib-book-copy-status ${status.className}`}>{status.label}</span></td>
                         <td>{copy.location || <span className="lib-book-copy-unassigned">Chưa xếp kệ</span>}</td>
+                        <td><button type="button" className="lib-book-qr-button" onClick={() => setQrCopy({ barcode: copy.barcode, bookTitle: book.title })} aria-label={`Xem mã QR ${copy.barcode}`}>Xem QR</button></td>
                       </tr>
                     );
                   })}
@@ -668,7 +696,7 @@ const LibrarianBookDetailPage: React.FC = () => {
 
       {/* ─── Modal 2: Edit Book Modal ─── */}
       {isEditModalOpen && (
-        <div className="lib-cat-modal-overlay" onClick={() => setIsEditModalOpen(false)}>
+        <div className="lib-cat-modal-overlay">
           <div
             className="lib-cat-modal-content edit-book-modal"
             onClick={(e) => e.stopPropagation()}
@@ -791,6 +819,12 @@ const LibrarianBookDetailPage: React.FC = () => {
                 <small>
                   Tăng số lượng sẽ tạo mã bản sao mới. Chỉ có thể giảm số lượng bằng các bản sao đang sẵn sàng thu hồi.
                 </small>
+              </div>
+
+              <div className="lib-cat-form-group">
+                <label htmlFor="book-edit-price">Giá tiền cuốn sách (đồng)</label>
+                <input id="book-edit-price" type="text" inputMode="numeric" maxLength={17} value={editPrice} onChange={event => setEditPrice(formatVndInput(event.target.value))} placeholder="Ví dụ: 5.000.000" required />
+                <small>Giá trị quản lý tài sản, tách biệt với phí dịch vụ mượn/gia hạn.</small>
               </div>
 
               <div className="lib-cat-form-group">

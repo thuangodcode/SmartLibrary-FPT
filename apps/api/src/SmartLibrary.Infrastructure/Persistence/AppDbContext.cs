@@ -11,12 +11,16 @@ namespace SmartLibrary.Infrastructure.Persistence;
 /// </summary>
 public class AppDbContext : DbContext
 {
+    [DbFunction("unaccent", IsBuiltIn = true)]
+    public static string Unaccent(string value) => throw new NotSupportedException();
+
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
     public DbSet<Book> Books => Set<Book>();
     public DbSet<BookFieldConfiguration> BookFieldConfigurations => Set<BookFieldConfiguration>();
     public DbSet<BookCopy> BookCopies => Set<BookCopy>();
     public DbSet<StorageShelf> StorageShelves => Set<StorageShelf>();
+    public DbSet<StorageShelfCategory> StorageShelfCategories => Set<StorageShelfCategory>();
     public DbSet<Author> Authors => Set<Author>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Publisher> Publishers => Set<Publisher>();
@@ -57,6 +61,9 @@ public class AppDbContext : DbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.HasDbFunction(typeof(AppDbContext).GetMethod(nameof(Unaccent))!)
+            .HasName("unaccent")
+            .IsBuiltIn();
 
         // Apply all configurations from this assembly
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
@@ -113,8 +120,9 @@ public class AppDbContext : DbContext
         {
             entity.ToTable("identity_documents");
             entity.Property(d => d.Side).HasConversion<string>();
-            entity.Ignore(d => d.UpdatedAt);
             entity.Ignore(d => d.IsDeleted);
+            entity.Property(d => d.DeletedAt).HasColumnName("deleted_at");
+            entity.Ignore(d => d.UpdatedAt);
         });
 
         modelBuilder.Entity<BorrowRecord>(entity =>
@@ -200,6 +208,15 @@ public class AppDbContext : DbContext
             entity.Property(shelf => shelf.Capacity).HasDefaultValue(100);
             entity.Property(shelf => shelf.IsDeleted).HasDefaultValue(false);
             entity.HasIndex(shelf => shelf.Name).IsUnique().HasFilter("is_deleted = FALSE");
+        });
+
+        modelBuilder.Entity<StorageShelfCategory>(entity =>
+        {
+            entity.ToTable("storage_shelf_categories");
+            entity.HasKey(item => new { item.ShelfId, item.CategoryId });
+            entity.HasOne<StorageShelf>().WithMany().HasForeignKey(item => item.ShelfId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<Category>().WithMany().HasForeignKey(item => item.CategoryId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(item => item.CategoryId);
         });
 
         modelBuilder.Entity<Review>(entity =>
@@ -339,7 +356,7 @@ public class AppDbContext : DbContext
             entity.ToTable("circulation_reminder_settings");
             entity.HasKey(x => x.Id);
             entity.Property(x => x.IsEnabled).HasColumnName("is_enabled").HasDefaultValue(false);
-            entity.Property(x => x.ReminderDays).HasColumnName("reminder_days").HasDefaultValue(7);
+            entity.Property(x => x.ReminderDays).HasColumnName("reminder_days").HasDefaultValue(4);
             entity.Property(x => x.UpdatedBy).HasColumnName("updated_by");
             entity.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
         });
@@ -437,7 +454,14 @@ public class AppDbContext : DbContext
         // Global query filter for soft delete
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
-            if (typeof(ISoftDeletable).IsAssignableFrom(entityType.ClrType) && entityType.ClrType != typeof(IdentityDocument))
+            if (entityType.ClrType == typeof(IdentityDocument))
+            {
+                var parameter = System.Linq.Expressions.Expression.Parameter(entityType.ClrType, "d");
+                var deletedAt = System.Linq.Expressions.Expression.Property(parameter, "DeletedAt");
+                var condition = System.Linq.Expressions.Expression.Equal(deletedAt, System.Linq.Expressions.Expression.Constant(null, typeof(DateTime?)));
+                modelBuilder.Entity(entityType.ClrType).HasQueryFilter(System.Linq.Expressions.Expression.Lambda(condition, parameter));
+            }
+            else if (typeof(ISoftDeletable).IsAssignableFrom(entityType.ClrType))
             {
                 modelBuilder.Entity(entityType.ClrType)
                     .HasQueryFilter(

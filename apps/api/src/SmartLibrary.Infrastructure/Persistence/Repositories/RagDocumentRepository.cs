@@ -83,7 +83,7 @@ public class RagDocumentRepository : IRagDocumentRepository
             await using var command = connection.CreateCommand();
             var sourceFilter = sourceType is null ? string.Empty : "AND source_type = @sourceType";
             command.CommandText = $"""
-                SELECT id, source_type, source_id, title, left(content, 900) AS content,
+                SELECT id, source_type, source_id, title, left(content, 1800) AS content,
                        (1 - (embedding <=> CAST(@vector AS extensions.vector)))::float8 AS score
                 FROM rag_documents
                 WHERE embedding IS NOT NULL

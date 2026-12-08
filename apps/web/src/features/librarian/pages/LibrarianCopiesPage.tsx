@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Archive,
   BookCopy,
@@ -6,20 +6,45 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  BookOpen,
   MapPin,
+  MoreVertical,
+  Pencil,
   PackagePlus,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { CopyQrDialog, type CopyQrLabel } from '../components/CopyQrDialog';
 import './LibrarianCopiesPage.css';
+
+const formatVndInput = (value: string) => {
+  const digits = value.replace(/\D/g, '');
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+const parseVndInput = (value: string) => value.replace(/\D/g, '');
+const normalizeShelfSearch = (value: string) => value.toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+
+const getFloorTone = (floor: string) => {
+  const match = floor.match(/\d+/);
+  const floorNumber = match ? Number(match[0]) : 1;
+  return ['is-blue', 'is-orange', 'is-green', 'is-violet'][(Math.max(1, floorNumber) - 1) % 4];
+};
+
+const FLOOR_TITLES: Record<string, string> = {
+  '1': 'Tầng 1 – Công nghệ và kiến thức nền tảng',
+  '2': 'Tầng 2 – Khoa học, xã hội và văn hóa',
+  '3': 'Tầng 3 – Kinh tế và văn học',
+  '4': 'Tầng 4 – Công nghệ thông tin và phần mềm',
+};
 
 type CopyCondition = 'New' | 'Good' | 'Fair' | 'LightDamaged' | 'Damaged' | 'Lost';
 
@@ -68,10 +93,19 @@ interface CopySummary {
 interface StorageLocation {
   id: string;
   name: string;
+  floor: string;
+  area: string;
+  categoryIds: string[];
+  categories: string[];
   copyCount: number;
   bookCount: number;
   capacity: number;
   availableCapacity: number;
+}
+
+interface QuickShelfCategoryState {
+  location: StorageLocation;
+  categoryIds: string[];
 }
 
 interface ShelfRestockAlert {
@@ -85,6 +119,9 @@ interface SortingBookOption {
   id: string;
   title: string;
   code: string;
+  categoryIds: string[];
+  categories: string[];
+  suggestedLocations: string[];
   onShelfCopies: number;
   inWarehouseCopies: number;
 }
@@ -93,11 +130,24 @@ interface BookCopyGroup {
   id: string;
   title: string;
   code: string;
+  coverImageUrl?: string | null;
   totalCopies: number;
   onShelfCopies: number;
   copiesAtLocation: number;
   inWarehouseCopies: number;
   unavailableCopies: number;
+  copyLocations?: string[];
+}
+
+interface ShelfBookSearchResult extends BookCopyGroup {
+  isbn?: string | null;
+  authorNames?: string[];
+  categoryNames?: string[];
+  copyLocations?: string[];
+}
+
+interface ShelfCopySearchItem extends CopyItem {
+  coverImageUrl?: string | null;
 }
 
 interface CategoryOption {
@@ -114,6 +164,9 @@ interface SortingCopy {
 }
 
 interface SortingBookDetails extends SortingBookOption {
+  categoryIds: string[];
+  categories: string[];
+  suggestedLocations: string[];
   returnedInWarehouseCopies: number;
   copies: SortingCopy[];
 }
@@ -132,10 +185,17 @@ const conditionLabels: Record<CopyCondition, string> = {
 const LibrarianCopiesPage: React.FC = () => {
   const accessToken = useAuthStore((state) => state.accessToken);
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'copies' | 'sorting' | 'locations'>(() => new URLSearchParams(window.location.search).get('tab') === 'sorting' ? 'sorting' : 'copies');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const readTabFromUrl = useCallback(() => {
+    const requestedTab = new URLSearchParams(location.search).get('tab');
+    return requestedTab === 'sorting' || requestedTab === 'locations' ? requestedTab : 'copies';
+  }, [location.search]);
+  const [tab, setTab] = useState<'copies' | 'sorting' | 'locations'>(readTabFromUrl);
   const [copies, setCopies] = useState<CopyItem[]>([]);
   const [qrCopy, setQrCopy] = useState<CopyQrLabel | null>(null);
   const [bookGroups, setBookGroups] = useState<BookCopyGroup[]>([]);
+  const catalogCoverCache = useRef<Map<string, string> | null>(null);
   const [copyBookSearch, setCopyBookSearch] = useState('');
   const [selectedCopyBook, setSelectedCopyBook] = useState<BookCopyGroup | null>(null);
   const [bookGroupsLoading, setBookGroupsLoading] = useState(false);
@@ -160,6 +220,7 @@ const LibrarianCopiesPage: React.FC = () => {
   const [newBookCodeError, setNewBookCodeError] = useState('');
   const [newBookAuthor, setNewBookAuthor] = useState('');
   const [newBookIsbn, setNewBookIsbn] = useState('');
+  const [newBookPrice, setNewBookPrice] = useState('0');
   const [newBookYear, setNewBookYear] = useState('');
   const [newBookLanguage, setNewBookLanguage] = useState('vi');
   const [newBookCategoryIds, setNewBookCategoryIds] = useState<string[]>(() => {
@@ -185,6 +246,7 @@ const LibrarianCopiesPage: React.FC = () => {
   const [selectedCopyIds, setSelectedCopyIds] = useState<string[]>([]);
   const [transferLocations, setTransferLocations] = useState<Record<string, string>>({});
   const [transferOpen, setTransferOpen] = useState(false);
+  const [commonShelf, setCommonShelf] = useState('');
   const [sortingSearch, setSortingSearch] = useState('');
   const [sortingBooks, setSortingBooks] = useState<SortingBookOption[]>([]);
   const [sortingBooksLoading, setSortingBooksLoading] = useState(false);
@@ -194,6 +256,12 @@ const LibrarianCopiesPage: React.FC = () => {
   const [sortingDestinations, setSortingDestinations] = useState<Record<string, string>>({});
   const [sortingLoading, setSortingLoading] = useState(false);
   const [shelfSearch, setShelfSearch] = useState('');
+  const [shelfBookSearchResults, setShelfBookSearchResults] = useState<ShelfBookSearchResult[]>([]);
+  const [shelfBookSearchLoading, setShelfBookSearchLoading] = useState(false);
+  const [shelfSearchOpen, setShelfSearchOpen] = useState(false);
+  const [activeShelfSearchResult, setActiveShelfSearchResult] = useState(0);
+  const shelfSearchWrapRef = useRef<HTMLDivElement>(null);
+  const shelfSearchResultRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [shelfFloor, setShelfFloor] = useState('all');
   const [selectedShelf, setSelectedShelf] = useState<StorageLocation | null>(null);
   const [shelfBookGroups, setShelfBookGroups] = useState<BookCopyGroup[]>([]);
@@ -201,6 +269,8 @@ const LibrarianCopiesPage: React.FC = () => {
   const [selectedShelfBook, setSelectedShelfBook] = useState<BookCopyGroup | null>(null);
   const [shelfCopies, setShelfCopies] = useState<CopyItem[]>([]);
   const [shelfCopiesLoading, setShelfCopiesLoading] = useState(false);
+  const [shelfDialog, setShelfDialog] = useState<{ id?: string; floor: string; area: string; capacity: number; categoryIds: string[] } | null>(null);
+  const [quickShelfCategories, setQuickShelfCategories] = useState<QuickShelfCategoryState | null>(null);
 
   const headers = useMemo(() => {
     const result: Record<string, string> = {};
@@ -208,14 +278,32 @@ const LibrarianCopiesPage: React.FC = () => {
     return result;
   }, [accessToken]);
 
+  const normalizedLocations = useMemo(() => locations.map(location => ({
+    ...location,
+    floor: location.floor || location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1] || '',
+    area: location.area || location.name.match(/· Kệ\s+(.+)$/i)?.[1] || '',
+    categoryIds: location.categoryIds ?? [],
+    categories: location.categories ?? [],
+  })), [locations]);
   const shelfFloors = useMemo(() => {
-    const floors = locations.map(location => location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1]).filter((floor): floor is string => Boolean(floor));
+    const floors = normalizedLocations.map(location => location.floor).filter(Boolean);
     return Array.from(new Set(floors)).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
-  }, [locations]);
-  const visibleShelves = useMemo(() => locations.filter(location => {
-    const floor = location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1] ?? '';
-    return (shelfFloor === 'all' || floor === shelfFloor) && location.name.toLocaleLowerCase('vi').includes(shelfSearch.trim().toLocaleLowerCase('vi'));
-  }), [locations, shelfFloor, shelfSearch]);
+  }, [normalizedLocations]);
+  const visibleShelves = useMemo(() => normalizedLocations.filter(location =>
+    (shelfFloor === 'all' || location.floor === shelfFloor) && (!shelfSearch.trim() || normalizeShelfSearch(`${location.name} ${location.categories.join(' ')}`).includes(normalizeShelfSearch(shelfSearch.trim())))
+  ), [normalizedLocations, shelfFloor, shelfSearch]);
+  const visibleShelfFloors = useMemo(() => {
+    const floors = Array.from(new Set(visibleShelves.map(location => location.floor || 'Khác')));
+    return floors.sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  }, [visibleShelves]);
+  const shelfBookTotal = useMemo(() => visibleShelves.reduce((total, location) => total + location.bookCount, 0), [visibleShelves]);
+  const savingShelfSuggestions = useMemo(() => {
+    const bookCategoryIds = sortingDetails?.categoryIds ?? sortingBooks.find(book => book.id === sortingBookId)?.categoryIds ?? [];
+    const assigned = bookCategoryIds.flatMap(categoryId => normalizedLocations
+      .filter(location => location.categoryIds.includes(categoryId))
+      .map(location => location.name));
+    return Array.from(new Set(assigned));
+  }, [normalizedLocations, sortingBookId, sortingBooks, sortingDetails]);
 
   const fetchInventory = useCallback(async (bookId?: string) => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
@@ -239,7 +327,22 @@ const LibrarianCopiesPage: React.FC = () => {
       const response = await fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers });
       const result = await parseApiResponse<Envelope<BookCopyGroup[]>>(response);
       if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể tải danh sách đầu sách.');
-      setBookGroups(result.data ?? []);
+      if (!catalogCoverCache.current) {
+        try {
+          const catalogResponse = await fetch(`${API_BASE_URL}/api/v1/books?page=1&pageSize=500`, { headers });
+          const catalogResult = await parseApiResponse<Envelope<Array<{ id: string; coverImageUrl?: string | null }>>>(catalogResponse);
+          if (catalogResponse.ok && catalogResult?.success) {
+            catalogCoverCache.current = new Map((catalogResult.data ?? []).flatMap(book => book.coverImageUrl ? [[book.id, book.coverImageUrl] as const] : []));
+          }
+        } catch {
+          // Keep the book-group covers when the catalog fallback is temporarily unavailable.
+        }
+      }
+      const catalogCovers = catalogCoverCache.current;
+      setBookGroups((result.data ?? []).map(book => ({
+        ...book,
+        coverImageUrl: catalogCovers?.get(book.id) || book.coverImageUrl || null,
+      })));
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Không thể tải danh sách đầu sách.';
       setError(message);
@@ -247,7 +350,72 @@ const LibrarianCopiesPage: React.FC = () => {
     } finally { setBookGroupsLoading(false); }
   }, [copyBookCategory, copyBookSearch, headers, selectedLocation, showToast]);
 
+  useEffect(() => {
+    const term = shelfSearch.trim();
+    if (tab !== 'locations' || term.length < 1) {
+      const timer = window.setTimeout(() => {
+        setShelfBookSearchResults([]);
+        setShelfBookSearchLoading(false);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setShelfBookSearchResults([]);
+      setShelfBookSearchLoading(true);
+      try {
+        const params = new URLSearchParams({ search: term, limit: '8' });
+        const response = await fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers, signal: controller.signal });
+        const result = await parseApiResponse<Envelope<ShelfBookSearchResult[]>>(response);
+        if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể tìm sách.');
+        let books = (result.data ?? []).slice(0, 8);
+        if (books.some(book => !book.copyLocations)) {
+          try {
+            const copyParams = new URLSearchParams({ search: term, page: '1', pageSize: '500' });
+            const copyResponse = await fetch(`${API_BASE_URL}/api/v1/copies?${copyParams}`, { headers, signal: controller.signal });
+            const copyResult = await parseApiResponse<Envelope<ShelfCopySearchItem[]>>(copyResponse);
+            const locationsByBook = new Map<string, Set<string>>();
+            for (const copy of copyResult?.data ?? []) {
+              if (!copy.location) continue;
+              const bookLocations = locationsByBook.get(copy.bookId) ?? new Set<string>();
+              bookLocations.add(copy.location);
+              locationsByBook.set(copy.bookId, bookLocations);
+            }
+            books = books.map(book => ({ ...book, copyLocations: book.copyLocations ?? Array.from(locationsByBook.get(book.id) ?? []) }));
+          } catch {
+            // Keep title and cover suggestions available if the location lookup is unavailable.
+          }
+        }
+        if (!cancelled) setShelfBookSearchResults(books);
+      } catch {
+        if (!cancelled && !controller.signal.aborted) setShelfBookSearchResults([]);
+      } finally {
+        if (!cancelled && !controller.signal.aborted) setShelfBookSearchLoading(false);
+      }
+    }, 120);
+    return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
+  }, [headers, shelfSearch, tab]);
+
+  useEffect(() => {
+    if (!shelfSearchOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!shelfSearchWrapRef.current?.contains(event.target as Node)) setShelfSearchOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
+  }, [shelfSearchOpen]);
+
   const selectedCopyBookId = selectedCopyBook?.id;
+  useEffect(() => {
+    const nextTab = readTabFromUrl();
+    const timer = window.setTimeout(() => {
+      setTab(nextTab);
+      if (nextTab === 'sorting') setSortingBooksLoading(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [readTabFromUrl]);
+
   const refreshData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -272,7 +440,13 @@ const LibrarianCopiesPage: React.FC = () => {
         throw new Error(restockResult?.error || 'Không thể tải cảnh báo bổ sung sách.');
       }
       setSummary(summaryResult.data ?? null);
-      setLocations(locationsResult.data ?? []);
+      setLocations((locationsResult.data ?? []).map(location => ({
+        ...location,
+        floor: location.floor || location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1] || '',
+        area: location.area || location.name.match(/· Kệ\s+(.+)$/i)?.[1] || '',
+        categoryIds: location.categoryIds ?? [],
+        categories: location.categories ?? [],
+      })));
       setRestockAlerts(restockResult.data ?? []);
       await fetchInventory(selectedCopyBookId);
     } catch (caught) {
@@ -302,10 +476,18 @@ const LibrarianCopiesPage: React.FC = () => {
     const timer = window.setTimeout(async () => {
       try {
         const params = new URLSearchParams({ location: selectedShelf.name });
-        const response = await fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers });
-        const result = await parseApiResponse<Envelope<BookCopyGroup[]>>(response);
-        if (!response.ok || !result?.success) throw new Error(result?.error || 'KhÃ´ng thá»ƒ táº£i danh sÃ¡ch Ä‘áº§u sÃ¡ch trÃªn ká»‡.');
-        if (!cancelled) setShelfBookGroups(result.data ?? []);
+        const [groupsResponse, catalogResponse] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/v1/copies/book-groups?${params}`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/books?page=1&pageSize=500`, { headers }),
+        ]);
+        const [result, catalogResult] = await Promise.all([
+          parseApiResponse<Envelope<BookCopyGroup[]>>(groupsResponse),
+          parseApiResponse<Envelope<Array<{ id: string; coverImageUrl?: string | null }>>>(catalogResponse),
+        ]);
+        if (!groupsResponse.ok || !result?.success) throw new Error(result?.error || 'KhÃ´ng thá»ƒ táº£i danh sÃ¡ch Ä‘áº§u sÃ¡ch trÃªn ká»‡.');
+        const catalogCovers = new Map((catalogResult?.data ?? []).map(book => [book.id, book.coverImageUrl]));
+        const groups = (result.data ?? []).map(book => ({ ...book, coverImageUrl: book.coverImageUrl || catalogCovers.get(book.id) || null }));
+        if (!cancelled) setShelfBookGroups(groups);
       } catch (caught) {
         if (!cancelled) showToast({ type: 'error', title: 'KhÃ´ng thá»ƒ táº£i sÃ¡ch trÃªn ká»‡', message: caught instanceof Error ? caught.message : 'Vui lÃ²ng thá»­ láº¡i.' });
       } finally {
@@ -354,6 +536,18 @@ const LibrarianCopiesPage: React.FC = () => {
   useEffect(() => {
     const timer = window.setTimeout(() => void refreshData(), 0);
     return () => window.clearTimeout(timer);
+  }, [refreshData]);
+
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void refreshData();
+    };
+    window.addEventListener('focus', refreshWhenVisible);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.removeEventListener('focus', refreshWhenVisible);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   }, [refreshData]);
 
   useEffect(() => {
@@ -497,6 +691,7 @@ const LibrarianCopiesPage: React.FC = () => {
       body.append('Title', newBookTitle.trim());
       if (newBookAuthor.trim()) body.append('AuthorName', newBookAuthor.trim());
       if (newBookIsbn.trim()) body.append('Isbn', newBookIsbn.trim());
+      body.append('Price', parseVndInput(newBookPrice) || '0');
       if (newBookYear) body.append('PublishedYear', newBookYear);
       body.append('Language', newBookLanguage);
       body.append('TotalCopies', String(newBookQuantity));
@@ -509,10 +704,10 @@ const LibrarianCopiesPage: React.FC = () => {
       if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể tạo đầu sách và nhập vào kho.');
       showToast({ type: 'success', title: 'Đã nhập đầu sách mới', message: `Đã tạo “${newBookTitle.trim()}” cùng ${newBookQuantity} bản sao trong kho. Chọn Xem QR tại bản sao để mở mã.` });
       if (newBookCoverPreview) URL.revokeObjectURL(newBookCoverPreview);
-      setNewBookTitle(''); setNewBookCode(''); setNewBookCodeState('idle'); setNewBookAuthor(''); setNewBookIsbn(''); setNewBookYear(''); setNewBookLanguage('vi'); setNewBookCategoryIds([]); setNewBookQuantity(1); setNewBookDescription(''); setNewBookCover(null); setNewBookCoverPreview('');
+      setNewBookTitle(''); setNewBookCode(''); setNewBookCodeState('idle'); setNewBookAuthor(''); setNewBookIsbn(''); setNewBookPrice('0'); setNewBookYear(''); setNewBookLanguage('vi'); setNewBookCategoryIds([]); setNewBookQuantity(1); setNewBookDescription(''); setNewBookCover(null); setNewBookCoverPreview('');
       setNewBookCodeCategoryId('');
       closeNewBookForm();
-      setTab('sorting');
+      navigate('/librarian/books/copies?tab=sorting');
       setSortingSearch('');
       if (result.data?.id) {
         setSortingDetails(null);
@@ -560,50 +755,49 @@ const LibrarianCopiesPage: React.FC = () => {
     }
   };
 
-  const handleEditShelf = async (location: StorageLocation) => {
-    const name = window.prompt('Tên kệ (dạng: Tầng X · Kệ Y)', location.name)?.trim();
-    if (!name) return;
-    const capacityText = window.prompt('Sức chứa tối đa', String(location.capacity));
-    if (capacityText === null) return;
-    const capacity = Number(capacityText);
-    if (!Number.isInteger(capacity) || capacity < location.copyCount || capacity > 10000) {
-      showToast({ type: 'error', title: 'Sức chứa không hợp lệ', message: `Sức chứa phải từ ${location.copyCount} đến 10.000 cuốn.` });
-      return;
-    }
+  const openShelfDialog = (location?: StorageLocation) => setShelfDialog(location
+    ? { id: location.id, floor: location.floor || location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1] || '', area: location.area || location.name.match(/· Kệ\s+(.+)$/i)?.[1] || '', capacity: location.capacity, categoryIds: location.categoryIds ?? [] }
+    : { floor: '', area: '', capacity: 100, categoryIds: [] });
+
+  const handleSaveShelf = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!shelfDialog || !shelfDialog.floor.trim() || !shelfDialog.area.trim()) return;
+    const name = `Tầng ${shelfDialog.floor.trim()} · Kệ ${shelfDialog.area.trim()}`;
+    const method = shelfDialog.id ? 'PUT' : 'POST';
+    const url = shelfDialog.id ? `${API_BASE_URL}/api/v1/copies/locations/${shelfDialog.id}` : `${API_BASE_URL}/api/v1/copies/locations`;
+    setSaving(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/copies/locations/${location.id}`, {
-        method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, capacity }),
-      });
+      const response = await fetch(url, { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ name, capacity: shelfDialog.capacity, categoryIds: shelfDialog.categoryIds }) });
       const result = await parseApiResponse<Envelope<StorageLocation>>(response);
-      if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể cập nhật kệ.');
+      if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể lưu cài đặt khu sách.');
+      setShelfDialog(null);
       await refreshData();
-      showToast({ type: 'success', title: 'Đã cập nhật kệ', message: `${name}: tối đa ${capacity} bản sao.` });
+      showToast({ type: 'success', title: shelfDialog.id ? 'Đã cập nhật khu sách' : 'Đã thêm khu sách', message: `${name}${shelfDialog.categoryIds.length ? ` · đã gán ${shelfDialog.categoryIds.length} danh mục` : ''}.` });
     } catch (caught) {
-      showToast({ type: 'error', title: 'Cập nhật kệ thất bại', message: caught instanceof Error ? caught.message : 'Không thể cập nhật kệ.' });
-    }
+      showToast({ type: 'error', title: 'Lưu khu sách thất bại', message: caught instanceof Error ? caught.message : 'Không thể lưu khu sách.' });
+    } finally { setSaving(false); }
   };
 
-  const handleCreateShelf = async () => {
-    const name = window.prompt('Tên kệ mới (dạng: Tầng X · Kệ Y, ví dụ Tầng 4 · Kệ A)')?.trim();
-    if (!name) return;
-    const capacityText = window.prompt('Sức chứa tối đa của kệ', '100');
-    if (capacityText === null) return;
-    const capacity = Number(capacityText);
-    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 10000) {
-      showToast({ type: 'error', title: 'Sức chứa không hợp lệ', message: 'Sức chứa phải từ 1 đến 10.000 cuốn.' });
-      return;
-    }
+  const handleQuickSaveShelfCategories = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!quickShelfCategories) return;
+    const { location, categoryIds } = quickShelfCategories;
+    setSaving(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/copies/locations`, {
-        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ name, capacity }),
+      const response = await fetch(`${API_BASE_URL}/api/v1/copies/locations/${location.id}`, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: location.name, capacity: location.capacity, categoryIds }),
       });
       const result = await parseApiResponse<Envelope<StorageLocation>>(response);
-      if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể tạo kệ mới.');
+      if (!response.ok || !result?.success) throw new Error(result?.error || 'Không thể gán chuyên ngành cho kệ.');
+      setQuickShelfCategories(null);
       await refreshData();
-      showToast({ type: 'success', title: 'Đã thêm kệ', message: `${name} đã sẵn sàng để sắp xếp sách.` });
+      showToast({ type: 'success', title: 'Đã gán chuyên ngành', message: `${location.name} đã được cập nhật.` });
     } catch (caught) {
-      showToast({ type: 'error', title: 'Thêm kệ thất bại', message: caught instanceof Error ? caught.message : 'Không thể tạo kệ mới.' });
+      showToast({ type: 'error', title: 'Gán chuyên ngành thất bại', message: caught instanceof Error ? caught.message : 'Không thể gán chuyên ngành cho kệ.' });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -624,6 +818,12 @@ const LibrarianCopiesPage: React.FC = () => {
   const handleSaveSorting = async () => {
     if (!sortingSelected.length) return;
     const assignments = sortingSelected.map(copyId => ({ copyId, location: sortingDestinations[copyId] ?? '' }));
+    const invalid = assignments.find(item => item.location && !locations.some(shelf => shelf.name === item.location));
+    if (invalid) { showToast({ type: 'error', title: 'Kệ không còn khả dụng', message: 'Hãy tải lại danh sách và chọn kệ khác.' }); return; }
+    const full = locations.find(shelf => assignments.filter(item => item.location === shelf.name).length > shelf.availableCapacity);
+    if (full) { showToast({ type: 'error', title: 'Kệ không đủ chỗ', message: `${full.name} chỉ còn ${full.availableCapacity} chỗ. Hãy giảm số bản sao hoặc chọn kệ khác.` }); return; }
+    if (assignments.length > 500) { showToast({ type: 'error', title: 'Chọn tối đa 500 bản sao mỗi lần', message: 'Hãy chia thành các đợt xếp kệ nhỏ hơn.' }); return; }
+    if (!window.confirm(`Xác nhận cập nhật ${assignments.length} bản sao? ${assignments.filter(item => !item.location).length} bản tiếp tục ở kho.`)) return;
     setSaving(true);
     try {
       const response = await fetch(`${API_BASE_URL}/api/v1/copies/locations/transfer`, {
@@ -702,18 +902,6 @@ const LibrarianCopiesPage: React.FC = () => {
         <article><span className="lib-copies-metric-icon is-slate"><Archive size={19} /></span><span>Đang mượn hoặc cần xử lý</span><strong>{summary?.unavailableCopies ?? '—'}</strong></article>
       </section>
 
-      <div className="lib-copies-tabs" role="tablist" aria-label="Chế độ xem kho">
-        <button type="button" role="tab" aria-selected={tab === 'copies'} className={tab === 'copies' ? 'is-active' : ''} onClick={() => setTab('copies')}>
-          <BookCopy size={16} /> Danh sách bản sao
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'sorting'} className={tab === 'sorting' ? 'is-active' : ''} onClick={() => { setSortingBooksLoading(true); setSortingLoading(Boolean(sortingBookId)); setTab('sorting'); }}>
-          <Boxes size={16} /> Quản lý kho
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'locations'} className={tab === 'locations' ? 'is-active' : ''} onClick={() => setTab('locations')}>
-          <MapPin size={16} /> Quản lý kệ sách
-        </button>
-      </div>
-
       <section className="lib-copies-panel">
         {tab === 'copies' ? (
           <>
@@ -729,7 +917,7 @@ const LibrarianCopiesPage: React.FC = () => {
                 <select value={selectedLocation} onChange={(event) => { setSelectedLocation(event.target.value); setPage(1); setLoading(true); }}>
                   <option value="">Tất cả vị trí</option>
                   <option value="__warehouse__">Trong kho, chờ xếp kệ</option>
-                  {locations.map((location) => <option key={location.name} value={location.name}>{location.name}</option>)}
+              {normalizedLocations.map((location) => <option key={location.name} value={location.name}>{location.name}</option>)}
                 </select>
               </label>}
               <button type="button" className="lib-copies-refresh" onClick={() => void refreshData()} title="Làm mới"><RefreshCw size={16} className={loading ? 'is-spinning' : ''} /></button>
@@ -742,7 +930,11 @@ const LibrarianCopiesPage: React.FC = () => {
             {!selectedCopyBook ? (bookGroupsLoading ? (
               <div className="lib-copies-loading" role="status"><span /><p>Đang tải danh sách đầu sách...</p></div>
             ) : bookGroups.length ? <div className="lib-copies-book-groups">{bookGroups.map(book => <button type="button" className="lib-copies-book-group" key={book.id} onClick={() => { setSelectedCopyBook(book); setPage(1); setLoading(true); setSearch(''); setDebouncedSearch(''); }}>
-              <span className="lib-copies-book-group-icon"><BookCopy size={20} /></span><span className="lib-copies-book-group-main"><strong>{book.title}</strong><small>Mã đầu sách: {book.code}</small></span><span className="lib-copies-book-group-count"><strong>{selectedLocation ? book.copiesAtLocation : book.totalCopies}</strong><small>{selectedLocation ? 'cuốn tại đây' : 'cuốn sách'}</small></span><span className="lib-copies-book-group-breakdown">{selectedLocation ? <span>{book.copiesAtLocation} cuốn tại vị trí đang xem</span> : <><span>{book.onShelfCopies} trên kệ</span><span>{book.inWarehouseCopies} trong kho</span><span>{book.unavailableCopies} chưa thể cho mượn</span></>}</span><ChevronRight size={18} />
+              <span className="lib-copies-book-group-cover">
+                {book.coverImageUrl && <img src={book.coverImageUrl} alt={`Bìa sách ${book.title}`} loading="lazy" onError={event => { event.currentTarget.hidden = true; }} />}
+                <span className="lib-copies-book-group-cover-placeholder" aria-hidden="true"><BookOpen size={23} /></span>
+              </span>
+              <span className="lib-copies-book-group-main"><strong>{book.title}</strong><small>Mã đầu sách: {book.code}</small></span><span className="lib-copies-book-group-count"><strong>{selectedLocation ? book.copiesAtLocation : book.totalCopies}</strong><small>{selectedLocation ? 'cuốn tại đây' : 'cuốn sách'}</small></span><span className="lib-copies-book-group-breakdown">{selectedLocation ? <span>{book.copiesAtLocation} cuốn tại vị trí đang xem</span> : <><span>{book.onShelfCopies} trên kệ</span><span>{book.inWarehouseCopies} trong kho</span><span>{book.unavailableCopies} chưa thể cho mượn</span></>}</span><ChevronRight size={18} />
             </button>)}</div> : <div className="lib-copies-empty"><BookCopy size={30} /><strong>Không tìm thấy đầu sách</strong><p>Hãy thử từ khóa khác.</p></div>) : loading ? (
               <div className="lib-copies-loading" role="status"><span /><p>Đang tải danh sách bản sao...</p></div>
             ) : copies.length === 0 ? (
@@ -777,7 +969,7 @@ const LibrarianCopiesPage: React.FC = () => {
         ) : tab === 'sorting' ? (
           <div className="lib-copies-sorting">
             <header className="lib-copies-sorting-heading">
-              <div><strong>Quản lý kho sách</strong><p>Theo dõi bản sao đang lưu trong kho. Chọn đầu sách để xếp từng cuốn lên kệ hoặc tiếp tục giữ trong kho.</p><button type="button" className="lib-copies-primary" onClick={() => setNewBookOpen(true)}><Plus size={16} /> Tạo đầu sách mới và nhập kho</button></div>
+              <div><strong>Quản lý kho sách</strong><p>Chọn đầu sách để xếp bản sao lên kệ.</p><button type="button" className="lib-copies-primary" onClick={() => setNewBookOpen(true)}><Plus size={16} /> Tạo đầu sách mới và nhập kho</button></div>
               {!sortingBookId && <label className="lib-copies-search"><Search size={17} /><input value={sortingSearch} onChange={event => { setSortingBooksLoading(true); setSortingSearch(event.target.value); }} placeholder="Tìm đầu sách trong kho theo tên hoặc mã..." /></label>}
             </header>
             {!sortingBookId ? sortingBooksLoading ? (
@@ -801,14 +993,25 @@ const LibrarianCopiesPage: React.FC = () => {
             ) : sortingDetails ? <>
               <div className="lib-copies-warehouse-detail-heading"><button type="button" className="lib-copies-back-books" onClick={() => { setSortingBookId(''); setSortingDetails(null); setSortingSelected([]); setSortingDestinations({}); }}><ChevronLeft size={16} /> Quay lại danh sách kho</button><div><small>ĐẦU SÁCH ĐANG QUẢN LÝ</small><h3>{sortingDetails.title}</h3><span>{sortingDetails.code} · {sortingDetails.inWarehouseCopies} bản trong kho</span></div></div>
               <div className="lib-copies-sorting-stats"><article><span>Đã xếp trên kệ</span><strong>{sortingDetails.onShelfCopies}</strong></article><article><span>Đang trong kho, chờ xếp</span><strong>{sortingDetails.inWarehouseCopies}</strong></article><article><span>Bản trả về đang chờ xếp</span><strong>{sortingDetails.returnedInWarehouseCopies}</strong></article></div>
-              <div className="lib-copies-sorting-toolbar"><span>Chọn các bản sao cần xử lý, sau đó chỉ định kệ hoặc giữ trong kho.</span><div className="lib-copies-sorting-actions"><button type="button" className="is-secondary" disabled={!sortingDetails.copies.length || saving} onClick={() => setSortingSelected(sortingDetails.copies.every(copy => sortingSelected.includes(copy.id)) ? [] : sortingDetails.copies.map(copy => copy.id))}>{sortingDetails.copies.length > 0 && sortingDetails.copies.every(copy => sortingSelected.includes(copy.id)) ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}</button><button type="button" disabled={!sortingSelected.length || saving} onClick={() => void handleSaveSorting()}>{saving ? 'Đang lưu...' : `Lưu thay đổi (${sortingSelected.length})`}</button></div></div>
-              <div className="lib-copies-sorting-list">
+              <div className="lib-copies-sorting-toolbar"><span>Chọn bản sao, áp dụng kệ chung hoặc chọn riêng từng cuốn.</span><div className="lib-copies-sorting-actions"><button type="button" className="is-secondary" disabled={!sortingDetails.copies.length || saving} onClick={() => setSortingSelected(sortingDetails.copies.every(copy => sortingSelected.includes(copy.id)) ? [] : sortingDetails.copies.map(copy => copy.id))}>{sortingDetails.copies.length > 0 && sortingDetails.copies.every(copy => sortingSelected.includes(copy.id)) ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}</button><button type="button" disabled={!sortingSelected.length || saving} onClick={() => void handleSaveSorting()}>{saving ? 'Đang lưu...' : `Lưu thay đổi (${sortingSelected.length})`}</button></div></div>
+              <div className="lib-copies-bulk-shelf">
+                <label htmlFor="sorting-common-shelf">Kệ chung cho {sortingSelected.length} bản đã chọn</label>
+                <select id="sorting-common-shelf" value={commonShelf} disabled={saving} onChange={event => setCommonShelf(event.target.value)}>
+                  <option value="">Chọn kệ...</option>
+                {normalizedLocations.filter(location => location.availableCapacity > 0 && (location.categoryIds.length === 0 || savingShelfSuggestions.includes(location.name))).map(location => <option key={location.id} value={location.name}>{location.name}{location.categories.length ? ` · ${location.categories.join(', ')}` : ' · Kệ chung'} · còn {location.availableCapacity} chỗ</option>)}
+                </select>
+                {sortingDetails.categories.length > 0 && <small>Danh mục đầu sách: {sortingDetails.categories.join(', ')}. Kệ đã gán danh mục được ưu tiên khi xếp.</small>}
+                <button type="button" disabled={saving || !sortingSelected.length || !commonShelf || sortingSelected.length > (locations.find(location => location.name === commonShelf)?.availableCapacity ?? 0)} onClick={() => setSortingDestinations(current => ({ ...current, ...Object.fromEntries(sortingSelected.map(id => [id, commonShelf])) }))}>Áp dụng kệ cho các bản đã chọn</button>
+                {commonShelf && sortingSelected.length > (locations.find(location => location.name === commonShelf)?.availableCapacity ?? 0) && <p role="status">Kệ không đủ chỗ cho {sortingSelected.length} bản. Chọn kệ khác hoặc giảm số bản đã chọn.</p>}
+                <small>Áp dụng để xem trước; nhấn Lưu thay đổi để xác nhận.</small>
+              </div>
+              <div className="lib-copies-sorting-list" aria-busy={saving}>
                 {sortingDetails.copies.map(copy => <article key={copy.id}>
-                  <label><input type="checkbox" checked={sortingSelected.includes(copy.id)} onChange={event => setSortingSelected(current => event.target.checked ? [...new Set([...current, copy.id])] : current.filter(id => id !== copy.id))} /><span><strong>{copy.barcode}</strong><small>{conditionLabels[copy.condition]} · {copy.hasBeenReturned ? 'Đã trả về' : 'Chưa có lượt mượn'}</small></span></label>
+                  <label><input type="checkbox" disabled={saving} checked={sortingSelected.includes(copy.id)} onChange={event => setSortingSelected(current => event.target.checked ? [...new Set([...current, copy.id])] : current.filter(id => id !== copy.id))} /><span><strong>{copy.barcode}</strong><small>{conditionLabels[copy.condition]} · {copy.hasBeenReturned ? 'Đã trả về' : 'Chưa có lượt mượn'}</small></span></label>
                   <button type="button" className="lib-copy-qr" onClick={() => setQrCopy({ barcode: copy.barcode, bookTitle: sortingDetails.title })} aria-label={`Xem mã QR ${copy.barcode}`}>Xem QR</button>
-                  <select aria-label={`Vị trí của bản sao ${copy.barcode}`} value={sortingDestinations[copy.id] ?? ''} onChange={event => setSortingDestinations(current => ({ ...current, [copy.id]: event.target.value }))}>
+                  <select disabled={saving} aria-label={`Vị trí của bản sao ${copy.barcode}`} value={sortingDestinations[copy.id] ?? ''} onChange={event => setSortingDestinations(current => ({ ...current, [copy.id]: event.target.value }))}>
                     <option value="">Giữ trong kho</option>
-                    {locations.filter(location => location.availableCapacity > 0).map(location => <option key={location.id} value={location.name}>{location.name} · còn {location.availableCapacity} chỗ</option>)}
+                    {normalizedLocations.filter(location => location.availableCapacity > 0 && (location.categoryIds.length === 0 || savingShelfSuggestions.includes(location.name))).map(location => <option key={location.id} value={location.name}>{location.name}{location.categories.length ? ` · ${location.categories.join(', ')}` : ' · Kệ chung'} · còn {location.availableCapacity} chỗ</option>)}
                   </select>
                 </article>)}
                 {!sortingDetails.copies.length && <div className="lib-copies-empty"><Check size={30} /><strong>Không còn bản sao trong kho cần sắp xếp</strong></div>}
@@ -829,6 +1032,13 @@ const LibrarianCopiesPage: React.FC = () => {
               }}>
                 <ChevronLeft size={16} /> {selectedShelfBook ? 'Quay lại danh sách đầu sách' : 'Quay lại danh sách kệ'}
               </button>
+              <nav className="lib-shelf-breadcrumb" aria-label="Breadcrumb">
+                <ol>
+                  <li><Link to="/librarian/books/copies?tab=locations">Kho sách</Link><ChevronRight size={13} aria-hidden="true" /></li>
+                  <li><span>{selectedShelf.name}</span>{selectedShelfBook && <ChevronRight size={13} aria-hidden="true" />}</li>
+                  {selectedShelfBook && <li aria-current="page"><span>{selectedShelfBook.title}</span></li>}
+                </ol>
+              </nav>
               {selectedShelfBook && <small className="lib-copies-shelf-detail-eyebrow">CHI TIẾT BẢN SAO TRÊN KỆ</small>}
               <div>
                 <span><MapPin size={16} /> {selectedShelf.name}</span>
@@ -870,7 +1080,7 @@ const LibrarianCopiesPage: React.FC = () => {
                     setShelfCopies([]);
                     setShelfCopiesLoading(true);
                   }}>
-                    <span className="lib-copies-book-group-icon"><BookCopy size={20} /></span>
+                    <span className="lib-copies-book-group-cover">{book.coverImageUrl ? <img src={book.coverImageUrl} alt={`Bìa sách ${book.title}`} loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : null}<span className="lib-copies-book-group-cover-placeholder" aria-hidden="true"><BookOpen size={23} /></span></span>
                     <span className="lib-copies-book-group-main"><strong>{book.title}</strong><small>Mã đầu sách: {book.code}</small></span>
                     <span className="lib-copies-book-group-count"><strong>{book.copiesAtLocation}</strong><small>bản sao</small></span>
                     <span className="lib-copies-book-group-breakdown"><span>Đang ở {selectedShelf.name}</span></span>
@@ -884,30 +1094,119 @@ const LibrarianCopiesPage: React.FC = () => {
           </div>
         ) : (
           <div className="lib-copies-location-grid">
-            <div className="lib-copies-shelf-actions"><div><strong>Quản lý kệ sách</strong><small>Tạo kệ, đổi tên và sức chứa. Chọn một kệ để xem đầu sách, kiểm tra số chỗ còn lại; chỉ xóa được kệ đang trống.</small></div><button type="button" onClick={() => void handleCreateShelf()}>+ Thêm kệ sách</button></div>
+            <nav className="lib-shelf-breadcrumb" aria-label="Breadcrumb">
+              <ol>
+                <li><Link to="/librarian">Thư viện</Link><ChevronRight size={13} aria-hidden="true" /></li>
+                <li><Link to="/librarian/books/copies">Kho sách</Link><ChevronRight size={13} aria-hidden="true" /></li>
+                <li aria-current="page"><span>Không gian lưu trữ</span></li>
+              </ol>
+            </nav>
+            <section className="lib-shelf-overview">
+              <div className="lib-shelf-overview-copy"><span className="lib-shelf-overview-icon"><MapPin size={22} /></span><div><small>KHÔNG GIAN THƯ VIỆN</small><h2>Quản lý kệ sách theo khu vực</h2><p>Theo dõi vị trí, sức chứa và đầu sách tại từng tầng trong thư viện.</p></div></div>
+              <div className="lib-shelf-overview-stats">
+                <article><span className="lib-shelf-stat-icon"><MapPin size={17} /></span><span>Tổng số tầng</span><strong>{shelfFloors.length}</strong></article>
+                <article><span className="lib-shelf-stat-icon"><BookCopy size={17} /></span><span>Tổng số kệ</span><strong>{locations.length}</strong></article>
+                <article><span className="lib-shelf-stat-icon"><Boxes size={17} /></span><span>Đầu sách trên kệ</span><strong>{shelfBookTotal.toLocaleString('vi-VN')}</strong></article>
+                <article><span className="lib-shelf-stat-icon is-green"><Check size={17} /></span><span>Sức chứa còn trống</span><strong>{locations.reduce((total, location) => total + location.availableCapacity, 0).toLocaleString('vi-VN')}</strong></article>
+              </div>
+            </section>
+            <div className="lib-copies-shelf-actions"><div><strong>Không gian lưu trữ</strong><small>Tổ chức kệ theo tầng và khu vực để tra cứu, cập nhật vị trí nhanh chóng.</small></div><div className="lib-shelf-actions-buttons"><button type="button" className="lib-shelf-refresh-button" onClick={() => void refreshData()} disabled={loading}><RefreshCw size={15} className={loading ? 'is-spinning' : ''} /> Làm mới dữ liệu</button><button type="button" onClick={() => openShelfDialog()}>+ Thêm khu sách</button></div></div>
             <div className="lib-copies-shelf-filters">
-              <label className="lib-copies-search"><Search size={17} /><input value={shelfSearch} onChange={event => setShelfSearch(event.target.value)} placeholder="Tìm nhanh theo tầng hoặc tên kệ..." /></label>
+              <div className="lib-shelf-search-wrap" ref={shelfSearchWrapRef}>
+                <label className="lib-copies-search"><Search size={17} /><input value={shelfSearch} role="combobox" aria-autocomplete="list" aria-expanded={shelfSearchOpen && shelfSearch.trim().length >= 1 && (shelfBookSearchLoading || shelfBookSearchResults.length > 0 || visibleShelves.length === 0)} aria-controls={shelfSearchOpen && shelfSearch.trim().length >= 1 && (shelfBookSearchLoading || shelfBookSearchResults.length > 0 || visibleShelves.length === 0) ? 'lib-shelf-search-results' : undefined} aria-activedescendant={shelfBookSearchResults[activeShelfSearchResult] ? `lib-shelf-search-option-${shelfBookSearchResults[activeShelfSearchResult].id}` : undefined} onFocus={() => setShelfSearchOpen(true)} onChange={event => { setShelfSearch(event.target.value); setShelfSearchOpen(true); }} onKeyDown={event => {
+                  if (event.key === 'Escape') setShelfSearchOpen(false);
+                  if (event.key === 'ArrowDown' && shelfBookSearchResults.length) { event.preventDefault(); setShelfSearchOpen(true); setActiveShelfSearchResult(current => Math.min(current + 1, shelfBookSearchResults.length - 1)); }
+                  if (event.key === 'ArrowUp' && shelfBookSearchResults.length) { event.preventDefault(); setActiveShelfSearchResult(current => Math.max(0, current - 1)); }
+                  if (event.key === 'Enter' && shelfBookSearchResults[activeShelfSearchResult]) { event.preventDefault(); shelfSearchResultRefs.current[activeShelfSearchResult]?.click(); }
+                }} placeholder="Tìm kệ, chuyên ngành hoặc tên sách..." /></label>
+                {shelfSearch && <button type="button" className="lib-shelf-search-clear" aria-label="Xóa nội dung tìm kiếm" onClick={() => { setShelfSearch(''); setShelfSearchOpen(false); }}> <X size={14} /></button>}
+                {shelfSearchOpen && shelfSearch.trim().length >= 1 && (shelfBookSearchLoading || shelfBookSearchResults.length > 0 || visibleShelves.length === 0) && (
+                  <div className="lib-shelf-book-suggestions" id="lib-shelf-search-results" role="listbox" aria-label="Kết quả tìm sách">
+                    {!shelfBookSearchLoading && shelfBookSearchResults.length > 0 && <div className="lib-shelf-suggestion-heading">Sách phù hợp <span>{shelfBookSearchResults.length}</span></div>}
+                    {shelfBookSearchLoading ? <div className="lib-shelf-suggestion-state">Đang tìm...</div> : shelfBookSearchResults.length ? shelfBookSearchResults.map(book => {
+                      const bookLocations = Array.from(new Set((book.copyLocations ?? []).filter(Boolean)));
+                      const shelfLocation = normalizedLocations.find(location => bookLocations.includes(location.name));
+                      const resultIndex = shelfBookSearchResults.findIndex(result => result.id === book.id);
+                      return <button type="button" id={`lib-shelf-search-option-${book.id}`} ref={element => { shelfSearchResultRefs.current[resultIndex] = element; }} className={`lib-shelf-book-suggestion${activeShelfSearchResult === resultIndex ? ' is-active' : ''}`} role="option" aria-selected={activeShelfSearchResult === resultIndex} key={book.id} onMouseEnter={() => setActiveShelfSearchResult(resultIndex)} onClick={() => {
+                        setShelfSearchOpen(false);
+                        if (shelfLocation) {
+                          setShelfFloor('all');
+                          setSelectedShelf(shelfLocation);
+                          setSelectedShelfBook({ ...book, copiesAtLocation: book.copiesAtLocation });
+                          setShelfCopies([]);
+                          setShelfBooksLoading(false);
+                          setShelfCopiesLoading(true);
+                          setShelfSearch('');
+                          void (async () => {
+                            try {
+                              const copyParams = new URLSearchParams({ page: '1', pageSize: '100', bookId: book.id, location: shelfLocation.name });
+                              const copyResponse = await fetch(`${API_BASE_URL}/api/v1/copies?${copyParams}`, { headers });
+                              const copyResult = await parseApiResponse<Envelope<ShelfCopySearchItem[]>>(copyResponse);
+                              if (!copyResponse.ok || !copyResult?.success) throw new Error(copyResult?.error || 'Không thể tải bản sao trên kệ.');
+                              const copies = copyResult.data ?? [];
+                              setShelfCopies(copies.map(copy => ({ ...copy, coverImageUrl: book.coverImageUrl })));
+                              setSelectedShelfBook(current => current?.id === book.id ? { ...book, copiesAtLocation: copyResult.meta?.totalCount ?? copies.length } : current);
+                            } catch {
+                              setShelfCopies([]);
+                              showToast({ type: 'error', title: 'Không thể mở danh sách bản sao', message: 'Vui lòng thử lại hoặc tải mới dữ liệu kệ.' });
+                            } finally { setShelfCopiesLoading(false); }
+                          })();
+                        } else {
+                          showToast({ type: 'info', title: 'Chưa có vị trí trên kệ', message: 'Sách này chưa có bản sao được xếp kệ hoặc vị trí chưa được ghi nhận.' });
+                        }
+                      }}>
+                        <span className="lib-shelf-suggestion-cover">{book.coverImageUrl ? <img src={book.coverImageUrl} alt={`Bìa ${book.title}`} loading="lazy" onError={event => { event.currentTarget.hidden = true; }} /> : <BookOpen size={19} />}</span>
+                        <span className="lib-shelf-suggestion-main"><strong>{book.title}</strong><small>{book.authorNames?.join(', ') || `Mã sách: ${book.code}`}</small><span>{bookLocations.length ? bookLocations.join(' · ') : 'Chưa có vị trí bản sao được ghi nhận'}</span></span>
+                        <span className="lib-shelf-suggestion-count">{book.totalCopies} bản</span>
+                      </button>;
+                    }) : <div className="lib-shelf-suggestion-state">Không tìm thấy sách hoặc kệ phù hợp.</div>}
+                  </div>
+                )}
+              </div>
               <div className="lib-copies-floor-tabs" role="tablist" aria-label="Lọc kệ theo tầng">
                 <button type="button" className={shelfFloor === 'all' ? 'is-active' : ''} onClick={() => setShelfFloor('all')}>Tất cả tầng <span>{locations.length}</span></button>
-                {shelfFloors.map(floor => <button type="button" key={floor} className={shelfFloor === floor ? 'is-active' : ''} onClick={() => setShelfFloor(floor)}>Tầng {floor} <span>{locations.filter(location => location.name.match(/^Tầng\s+(.+?)\s+·/i)?.[1] === floor).length}</span></button>)}
+                {shelfFloors.map(floor => <button type="button" key={floor} className={shelfFloor === floor ? 'is-active' : ''} onClick={() => setShelfFloor(floor)}>Tầng {floor} <span>{normalizedLocations.filter(location => location.floor === floor).length}</span></button>)}
               </div>
             </div>
-            {visibleShelves.length ? visibleShelves.map((location) => (
-              <article className="lib-copies-shelf-card" key={location.id}>
-                <button type="button" className="lib-copies-shelf-open" aria-label={`Xem ${location.bookCount} đầu sách trên ${location.name}`} onClick={() => { setSelectedShelf(location); setSelectedShelfBook(null); setShelfBookGroups([]); setShelfBooksLoading(true); }}>
-                  <span><MapPin size={19} /></span><strong>{location.name}</strong><small>{location.copyCount} cuốn · {location.bookCount} đầu sách · còn {location.availableCapacity} chỗ</small><ChevronRight size={17} />
-                  <span className="lib-copies-capacity-track"><i style={{ width: `${Math.min(100, (location.copyCount / location.capacity) * 100)}%` }} /></span>
-                </button>
-                <button type="button" className="lib-copies-shelf-edit" onClick={() => void handleEditShelf(location)}>Sửa kệ</button>
-                <button type="button" className="lib-copies-shelf-delete" disabled={location.copyCount > 0} title={location.copyCount > 0 ? 'Chuyển bản sao khỏi kệ trước khi xóa' : 'Xóa kệ trống'} onClick={() => void handleDeleteShelf(location)}>Xóa kệ</button>
+            {visibleShelves.length ? visibleShelfFloors.map(floor => (
+              <section className="lib-shelf-floor-section" key={floor}>
+                <header className={`lib-shelf-floor-heading ${getFloorTone(floor)}`}><span className="lib-shelf-floor-icon"><Archive size={20} /></span><div><strong>{FLOOR_TITLES[floor] ?? `Tầng ${floor}`}</strong><small>{visibleShelves.filter(location => (location.floor || 'Khác') === floor).length} khu vực · {visibleShelves.filter(location => (location.floor || 'Khác') === floor).reduce((total, location) => total + location.bookCount, 0).toLocaleString('vi-VN')} đầu sách</small></div><span className="lib-shelf-floor-rule" /></header>
+                <div className="lib-shelf-floor-cards">{visibleShelves.filter(location => (location.floor || 'Khác') === floor).map((rawLocation) => {
+              const location = normalizedLocations.find(item => item.id === rawLocation.id) ?? rawLocation;
+              const fillPercent = location.capacity > 0 ? Math.min(100, Math.round((location.copyCount / location.capacity) * 100)) : 0;
+              return (
+              <article className={`lib-copies-shelf-card ${getFloorTone(location.floor)}`} key={location.id}>
+                <div className={`lib-copies-shelf-categories${location.categories.length ? ' has-categories' : ''}`}><small><BookOpen size={13} /> Chuyên ngành</small>{location.categories.length > 0 ? <div className="lib-shelf-category-list">{location.categories.map(category => <span key={category}>{category}</span>)}</div> : <div className="lib-shelf-unassigned"><span>Chưa gán chuyên ngành</span><button type="button" onClick={() => setQuickShelfCategories({ location, categoryIds: [] })}><Plus size={13} /> Gán chuyên ngành</button></div>}</div>
+                <header className="lib-shelf-card-heading">
+                  <button type="button" className="lib-copies-shelf-open" aria-label={`Xem ${location.bookCount} đầu sách trên ${location.name}`} onClick={() => { setSelectedShelf(location); setSelectedShelfBook(null); setShelfBookGroups([]); setShelfBooksLoading(true); }}>
+                    <span className="lib-shelf-card-location-icon"><MapPin size={18} /></span>
+                    <span className="lib-shelf-card-title"><strong>{location.name}</strong><small>{location.categories.length ? 'Khu chuyên ngành' : 'Khu chưa phân loại'}</small></span>
+                    <ChevronRight size={17} />
+                  </button>
+                  <details className="lib-shelf-card-menu">
+                    <summary aria-label={`Tùy chọn ${location.name}`}><MoreVertical size={18} /></summary>
+                    <div role="menu">
+                      <button type="button" role="menuitem" onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); openShelfDialog(location); }}><Pencil size={15} /> Chỉnh sửa khu</button>
+                      <button type="button" role="menuitem" disabled={location.copyCount > 0} title={location.copyCount > 0 ? 'Chuyển bản sao khỏi kệ trước khi xóa' : 'Xóa kệ trống'} onClick={event => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleDeleteShelf(location); }}><Trash2 size={15} /> Xóa kệ</button>
+                    </div>
+                  </details>
+                </header>
+                <div className="lib-shelf-card-stats">
+                  <div><span>Đầu sách</span><strong>{location.bookCount}</strong></div>
+                  <div><span>Bản sao</span><strong>{location.copyCount}<small> / {location.capacity}</small></strong></div>
+                </div>
+                <div className="lib-shelf-card-occupancy"><span className="lib-copies-capacity-track"><i style={{ width: `${fillPercent}%` }} /></span><small>{fillPercent}% sức chứa · còn {location.availableCapacity} chỗ</small></div>
+                <button type="button" className="lib-shelf-card-view" onClick={() => { setSelectedShelf(location); setSelectedShelfBook(null); setShelfBookGroups([]); setShelfBooksLoading(true); }}>Xem đầu sách <ChevronRight size={15} /></button>
               </article>
+            );
+            })}</div></section>
             )) : <div className="lib-copies-empty"><MapPin size={30} /><strong>{locations.length ? 'Không tìm thấy kệ phù hợp' : 'Chưa có vị trí lưu trữ'}</strong><p>{locations.length ? 'Thử đổi từ khóa tìm kiếm hoặc chọn tầng khác.' : 'Thêm kệ theo dạng Tầng X · Kệ Y, ví dụ Tầng 4 · Kệ A.'}</p></div>}
           </div>
         )}
       </section>
 
       {newBookOpen && (
-        <div className="lib-copies-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) closeNewBookForm(); }}>
+        <div className="lib-copies-modal-backdrop" role="presentation">
           <form className="lib-copies-modal lib-copies-new-book-modal" onSubmit={handleCreateAndIntakeBook} role="dialog" aria-modal="true" aria-labelledby="lib-copy-new-book-title">
             <header><div><span><BookCopy size={19} /></span><div><h2 id="lib-copy-new-book-title">Tạo đầu sách mới và nhập kho</h2><p>Điền thông tin sách và số bản nhận về. Tất cả bản sao sẽ được lưu trong kho trước.</p></div></div><button type="button" className="lib-copies-modal-back" onClick={closeNewBookForm}><ChevronLeft size={16} /> Quay lại</button></header>
             <label className="lib-copies-field"><span>Tên sách <b>*</b></span><input value={newBookTitle} onChange={event => setNewBookTitle(event.target.value)} placeholder="Ví dụ: Lập trình C# căn bản" required /></label>
@@ -921,6 +1220,7 @@ const LibrarianCopiesPage: React.FC = () => {
               <div className="lib-copies-field lib-copies-code-field"><label htmlFor="lib-new-book-code">Mã sách tự động</label><input id="lib-new-book-code" value={newBookCode} readOnly placeholder="Chọn danh mục để cấp mã" aria-describedby="lib-new-book-code-help" /><small id="lib-new-book-code-help">{newBookCodeState === 'checking' ? 'Đang lấy mã còn trống...' : newBookCodeState === 'available' ? 'Số thứ tự còn trống nhỏ nhất của danh mục. Mã chính thức được cấp khi lưu.' : newBookCodeState === 'error' ? newBookCodeError : 'Chọn danh mục cấp mã. Mã sách không nhập thủ công.'}</small>{newBookCodeCategoryId && <button type="button" className="lib-copy-qr" disabled={saving} onClick={() => { setNewBookCodeState('checking'); setNewBookCodeRefresh(value => value + 1); }}>Lấy lại mã tự động</button>}</div>
               <label className="lib-copies-field">Tác giả<input value={newBookAuthor} onChange={event => setNewBookAuthor(event.target.value)} placeholder="Tên tác giả" /></label>
             </div>
+            <label className="lib-copies-field"><span>Giá tiền cuốn sách (đồng) <b>*</b></span><input type="text" inputMode="numeric" maxLength={17} value={newBookPrice} onChange={event => setNewBookPrice(formatVndInput(event.target.value))} placeholder="Ví dụ: 5.000.000" required /><small>Giá trị lưu trong danh mục để quản lý tài sản; phí mượn/gia hạn được cấu hình riêng trong Chính sách.</small></label>
             <div className="lib-copies-form-row">
               <label className="lib-copies-field">Mã ISBN<input value={newBookIsbn} onChange={event => setNewBookIsbn(event.target.value)} placeholder="Mã ISBN (nếu có)" /></label>
               <label className="lib-copies-field">Năm xuất bản<input type="number" min={1000} max={new Date().getFullYear() + 1} value={newBookYear} onChange={event => setNewBookYear(event.target.value)} placeholder="Ví dụ: 2026" /></label>
@@ -981,8 +1281,33 @@ const LibrarianCopiesPage: React.FC = () => {
                 </select>
               </label>
             </div>
-            <aside className="lib-copies-intake-note">Mỗi bản sao được tạo mã riêng và lưu trong kho; sau đó chọn đầu sách trong tab Quản lý kho để xếp từng cuốn lên kệ.</aside>
+            <aside className="lib-copies-intake-note">Mỗi bản sao được tạo mã riêng và lưu trong kho; sau đó mở mục Quản lý kho để xếp từng cuốn lên kệ.</aside>
             <footer><button type="button" onClick={() => setIntakeOpen(false)}>Hủy</button><button type="submit" disabled={saving || !intakeBookId || quantity < 1 || quantity > 500}><PackagePlus size={16} />{saving ? 'Đang nhập...' : 'Nhập vào kho'}</button></footer>
+          </form>
+        </div>
+      )}
+
+      {shelfDialog && (
+        <div className="lib-copies-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setShelfDialog(null); }}>
+          <form className="lib-copies-modal lib-copies-shelf-modal" onSubmit={handleSaveShelf} role="dialog" aria-modal="true" aria-labelledby="lib-shelf-dialog-title">
+            <header><div><span><MapPin size={19} /></span><div><h2 id="lib-shelf-dialog-title">{shelfDialog.id ? 'Cấu hình khu sách' : 'Thêm khu sách'}</h2><p>Chọn tầng, khu và danh mục đầu sách sẽ được xếp tại đây.</p></div></div><button type="button" disabled={saving} onClick={() => setShelfDialog(null)} aria-label="Đóng"><X size={19} /></button></header>
+            <div className="lib-copies-form-row">
+              <label className="lib-copies-field">Tầng <b>*</b><input required maxLength={20} value={shelfDialog.floor} onChange={event => setShelfDialog(current => current ? { ...current, floor: event.target.value.replace(/[^\p{L}\p{N}-]/gu, '') } : current)} placeholder="Ví dụ: 1" /></label>
+              <label className="lib-copies-field">Khu / kệ <b>*</b><input required maxLength={20} value={shelfDialog.area} onChange={event => setShelfDialog(current => current ? { ...current, area: event.target.value.replace(/[^\p{L}\p{N}-]/gu, '') } : current)} placeholder="Ví dụ: A" /></label>
+            </div>
+            <label className="lib-copies-field">Sức chứa (bản sao)<input type="number" min={shelfDialog.id ? locations.find(item => item.id === shelfDialog.id)?.copyCount ?? 0 : 1} max={10000} required value={shelfDialog.capacity} onChange={event => setShelfDialog(current => current ? { ...current, capacity: Number(event.target.value) } : current)} /></label>
+            <fieldset className="lib-copies-category-picker"><legend>Danh mục đặt tại tầng {shelfDialog.floor || '…'} · khu {shelfDialog.area || '…'}</legend><p>Mỗi danh mục có thể gán cho nhiều khu. Đầu sách có nhiều danh mục sẽ dùng các khu phù hợp; thủ thư chọn khu cuối cùng khi xếp bản sao.</p><div>{categories.map(category => <label key={category.id}><input type="checkbox" checked={shelfDialog.categoryIds.includes(category.id)} disabled={saving} onChange={event => setShelfDialog(current => current ? { ...current, categoryIds: event.target.checked ? [...current.categoryIds, category.id] : current.categoryIds.filter(id => id !== category.id) } : current)} /><span>{category.name} · {category.code}</span></label>)}</div></fieldset>
+            <footer><button type="button" disabled={saving} onClick={() => setShelfDialog(null)}>Hủy</button><button type="submit" disabled={saving || !shelfDialog.floor || !shelfDialog.area || shelfDialog.capacity < (shelfDialog.id ? locations.find(item => item.id === shelfDialog.id)?.copyCount ?? 0 : 1)}>{saving ? 'Đang lưu…' : 'Lưu khu sách'}</button></footer>
+          </form>
+        </div>
+      )}
+
+      {quickShelfCategories && (
+        <div className="lib-copies-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !saving) setQuickShelfCategories(null); }}>
+          <form className="lib-copies-modal lib-copies-quick-shelf-modal" onSubmit={handleQuickSaveShelfCategories} role="dialog" aria-modal="true" aria-labelledby="lib-quick-shelf-category-title">
+            <header><div><span><MapPin size={19} /></span><div><h2 id="lib-quick-shelf-category-title">Gán chuyên ngành</h2><p>{quickShelfCategories.location.name} · Có thể chọn nhiều danh mục.</p></div></div><button type="button" disabled={saving} onClick={() => setQuickShelfCategories(null)} aria-label="Đóng"><X size={19} /></button></header>
+            <fieldset className="lib-copies-category-picker"><legend>Chọn chuyên ngành</legend><div>{categories.map(category => <label key={category.id}><input type="checkbox" checked={quickShelfCategories.categoryIds.includes(category.id)} disabled={saving} onChange={event => setQuickShelfCategories(current => current ? { ...current, categoryIds: event.target.checked ? [...current.categoryIds, category.id] : current.categoryIds.filter(id => id !== category.id) } : current)} /><span>{category.code} · {category.name}</span></label>)}</div></fieldset>
+            <footer><button type="button" disabled={saving} onClick={() => setQuickShelfCategories(null)}>Hủy</button><button type="submit" disabled={saving || quickShelfCategories.categoryIds.length === 0}>{saving ? 'Đang lưu…' : 'Lưu chuyên ngành'}</button></footer>
           </form>
         </div>
       )}

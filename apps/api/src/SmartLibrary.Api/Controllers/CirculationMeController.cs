@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using SmartLibrary.Infrastructure.Persistence;
 using Microsoft.AspNetCore.SignalR;
 using PayOS.Exceptions;
 using SmartLibrary.Application.Common;
 using SmartLibrary.Application.Features.Circulation;
 using SmartLibrary.Application.Features.Circulation.DTOs;
 using SmartLibrary.Api.Hubs;
+using SmartLibrary.Infrastructure.Services;
 
 namespace SmartLibrary.Api.Controllers;
 
@@ -15,17 +18,20 @@ namespace SmartLibrary.Api.Controllers;
 public class CirculationMeController : ControllerBase
 {
     private readonly CirculationService _circulation;
+    private readonly AppDbContext _db;
     private readonly IHubContext<NotificationHub> _hub;
     private readonly ILogger<CirculationMeController> _logger;
 
     public CirculationMeController(
         CirculationService circulation,
         IHubContext<NotificationHub> hub,
-        ILogger<CirculationMeController> logger)
+        ILogger<CirculationMeController> logger,
+        AppDbContext db)
     {
         _circulation = circulation;
         _hub = hub;
         _logger = logger;
+        _db = db;
     }
 
     [HttpGet("loans")]
@@ -35,6 +41,17 @@ public class CirculationMeController : ControllerBase
         return result.IsSuccess
             ? Ok(ApiResponse<CirculationLoanListDto>.Ok(result.Data!))
             : Unauthorized(ApiResponse<object>.Fail(result.Error!));
+    }
+
+    [HttpGet("loans/{id:guid}")]
+    public async Task<IActionResult> MyLoan(Guid id, CancellationToken ct)
+    {
+        var readerId = CirculationService.ReadUserId(User);
+        if (readerId == Guid.Empty) return Unauthorized();
+        var result = await _circulation.GetMyLoanAsync(readerId, id, ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<CirculationLoanDto>.Ok(result.Data!))
+            : NotFound(ApiResponse<object>.Fail(result.Error!));
     }
 
     [HttpGet("fines")]
@@ -75,6 +92,7 @@ public class CirculationMeController : ControllerBase
     public async Task<IActionResult> RequestBorrow([FromBody] BorrowRequest request, CancellationToken ct)
     {
         var readerId = CirculationService.ReadUserId(User);
+        if (!await IsVerifiedReaderAsync(readerId, ct)) return VerificationRequired();
         var result = await _circulation.RequestBorrowAsync(readerId, request, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
@@ -85,7 +103,11 @@ public class CirculationMeController : ControllerBase
     [HttpGet("pickup-slots")]
     [Authorize(Roles = "Reader")]
     public async Task<IActionResult> PickupSlots(CancellationToken ct)
-        => Ok(ApiResponse<IReadOnlyList<PickupSlotDto>>.Ok(await _circulation.GetPickupSlotsAsync(ct)));
+    {
+        var readerId = CirculationService.ReadUserId(User);
+        var slots = await _circulation.GetPickupSlotsAsync(readerId == Guid.Empty ? null : readerId, ct);
+        return Ok(ApiResponse<IReadOnlyList<PickupSlotDto>>.Ok(slots));
+    }
 
     /// <summary>Request to borrow a currently available copy by book ID.</summary>
     [HttpPost("book-requests")]
@@ -93,6 +115,7 @@ public class CirculationMeController : ControllerBase
     public async Task<IActionResult> RequestBorrowBook([FromBody] RequestBookBorrowRequest request, CancellationToken ct)
     {
         var readerId = CirculationService.ReadUserId(User);
+        if (!await IsVerifiedReaderAsync(readerId, ct)) return VerificationRequired();
         var result = await _circulation.RequestBorrowBookAsync(readerId, request.BookId, request.PickupAt, ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<object>.Fail(result.Error!));
@@ -162,6 +185,11 @@ public class CirculationMeController : ControllerBase
             ? Ok(ApiResponse<bool>.Ok(true, new { message = "Đã hủy đặt trước." }))
             : BadRequest(ApiResponse<object>.Fail(result.Error!));
     }
+
+    private IActionResult VerificationRequired() => StatusCode(403, ApiResponse<object>.Fail("Vui lòng hoàn tất xác thực hồ sơ để sử dụng dịch vụ thư viện."));
+
+    private async Task<bool> IsVerifiedReaderAsync(Guid readerId, CancellationToken ct)
+        => await ReaderVerificationService.IsVerifiedAsync(_db, readerId, ct);
 
     private async Task BroadcastBorrowUpdateAsync(CirculationLoanDto loan, CancellationToken ct)
     {
