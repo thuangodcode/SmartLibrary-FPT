@@ -52,7 +52,7 @@ public sealed class MarketBookDiscoveryService(IHttpClientFactory clients, IConf
     {
         try
         {
-            var configuredBaseUrl = configuration["Searxng:BaseUrl"] ?? "http://localhost:8888/";
+            var configuredBaseUrl = configuration["Searxng:BaseUrl"] ?? "https://smartlibrary-searxng.onrender.com/";
             if (!Uri.TryCreate(configuredBaseUrl, UriKind.Absolute, out var baseUri)) return [];
             var relativeUrl = $"search?q={Uri.EscapeDataString(query)}&format=json&language=vi&time_range=month";
             using var response = await clients.CreateClient().GetAsync(new Uri(baseUri, relativeUrl), ct);

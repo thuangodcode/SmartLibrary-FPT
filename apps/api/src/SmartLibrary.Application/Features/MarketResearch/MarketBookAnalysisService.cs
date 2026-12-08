@@ -117,8 +117,16 @@ public sealed class MarketBookAnalysisService
 
         var analyzedAt = DateTimeOffset.UtcNow;
         var sourceStatuses = BuildSourceStatuses(request.Records, records, analyzedAt, automaticSources ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var marketVerifiedIdentities = automaticSources?.Contains("SearXNG") == true
+            ? externalRecords
+                .Where(row => row.SourceName.Equals("SearXNG", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(row.EvidenceSnippet))
+                .Select(BookIdentity)
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
         var groups = externalRecords
             .GroupBy(row => BookIdentity(row), StringComparer.Ordinal)
+            .Where(group => marketVerifiedIdentities is null || marketVerifiedIdentities.Contains(group.Key))
             .Select(group => BuildSuggestion(group.ToList(), records, analyzedAt))
             .OrderByDescending(book => book.Sources.Any(source => source.SourceName == "SearXNG"))
             .ThenByDescending(book => book.Score)

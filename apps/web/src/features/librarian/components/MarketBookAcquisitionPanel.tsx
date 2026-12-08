@@ -107,8 +107,8 @@ function loadSavedTitles(): string[] {
   }
 }
 
-const formatCount = (value?: number | null) => value == null ? 'Không công khai' : new Intl.NumberFormat('vi-VN').format(value);
-const formatPrice = (value?: number | null) => value == null ? 'Không công khai' : `${new Intl.NumberFormat('vi-VN').format(value)} ₫`;
+const formatCount = (value: number) => new Intl.NumberFormat('vi-VN').format(value);
+const formatPrice = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)} ₫`;
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString('vi-VN') : 'Không có thời điểm nguồn';
 
 export default function MarketBookAcquisitionPanel({
@@ -274,7 +274,7 @@ export default function MarketBookAcquisitionPanel({
             <p>{analysis.summary}</p>
           </details>
           <p className="market-acquisition-scoring">
-            Điểm phù hợp dựa trên dữ liệu nguồn hiện có: {analysis.scoringCriteria.map((criterion) => `${criterion.name} ${criterion.weight}%`).join(' · ')}. Điểm này không phải thứ hạng bán chạy. Qwen đánh giá snippet tìm kiếm và mức liên quan danh mục.
+            Chỉ xếp điểm khi nguồn có số liệu đánh giá công khai. Kết quả tìm kiếm dùng làm bằng chứng xu hướng; Google Books và Open Library chỉ bổ sung thông tin thư mục. Sách chưa có chỉ số phổ biến sẽ không được gán điểm.
           </p>
           <div className="market-acquisition-filters">
             <label><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm tên sách, tác giả hoặc NXB" /></label>
@@ -287,7 +287,7 @@ export default function MarketBookAcquisitionPanel({
               <Bookmark size={14} /> Xuất sách đã lưu ({analysis.suggestions.filter((book) => savedTitles.includes(book.title)).length})
             </button>
           </div>
-          {shownBooks.length === 0 ? <p className="ai-biz-blank">Không có sách mới phù hợp bộ lọc. Sách đã tồn tại trong thư viện được loại trước khi xếp hạng.</p> : (
+          {shownBooks.length === 0 ? <p className="ai-biz-blank">Chưa tìm thấy đầu sách mới có nguồn xu hướng đủ rõ trong danh mục này. Thông tin thư mục đơn thuần không được tính là bằng chứng sách đang phổ biến.</p> : (
             <div className="market-acquisition-results">
               {shownBooks.map((book) => <MarketBookCard key={`${book.title}-${book.isbn ?? ''}`} book={book} saved={savedTitles.includes(book.title)} onToggleSaved={() => toggleSaved(book.title)} />)}
             </div>
@@ -305,24 +305,29 @@ export default function MarketBookAcquisitionPanel({
 }
 
 function MarketBookCard({ book, saved, onToggleSaved }: { book: MarketBookSuggestion; saved: boolean; onToggleSaved: () => void }) {
+  const hasDemandEvidence = book.salesCount != null || book.readCount != null || book.viewCount != null
+    || book.averageRating != null || book.bestRank != null;
+
   return (
     <article className="market-book-card">
       <div className="market-book-cover">
         {book.coverImageUrl ? <img src={book.coverImageUrl} alt={`Bìa ${book.title}`} loading="lazy" /> : <div>Chưa có ảnh bìa</div>}
-        <span>{book.confidence > 0 ? `${book.score.toFixed(1)} điểm` : 'Chưa đủ dữ liệu'}</span>
+        <span>{book.confidence > 0 ? `${book.score.toFixed(1)} điểm` : 'Chưa xếp hạng'}</span>
       </div>
       <div className="market-book-body">
-        <div className="market-book-badges"><span>{book.category}</span><strong>{book.priority}</strong></div>
+        <div className="market-book-badges"><span>{book.category}</span><strong>{book.confidence > 0 ? book.priority : 'Thiếu dữ liệu nhu cầu'}</strong></div>
         <h3>{book.title}</h3>
-        <p>{book.author || 'Chưa có tác giả'}{book.publisher ? ` · ${book.publisher}` : ''}{book.publishedYear ? ` · ${book.publishedYear}` : ''}</p>
+        <p>{book.author || 'Chưa có thông tin tác giả'}{book.publisher ? ` · ${book.publisher}` : ''}{book.publishedYear ? ` · ${book.publishedYear}` : ''}</p>
         <div className="market-book-metrics">
-          <span>Giá: <b>{formatPrice(book.referencePrice)}</b></span>
-          <span>Đọc/xem: <b>{formatCount(book.readCount ?? book.viewCount)}</b></span>
-          {(book.salesCount != null || book.readCount != null || book.viewCount != null) && <span>Lượt bán/đọc/xem: <b>{formatCount(book.salesCount ?? book.readCount ?? book.viewCount)}</b></span>}
-          <span>Đánh giá: <b>{book.averageRating == null ? 'Không công khai' : `${book.averageRating.toFixed(1)} / 5`}</b> ({formatCount(book.ratingCount)})</span>
-          <span>Hiện diện: <b>{book.sourceCount} nguồn</b>{book.bestRank ? ` · hạng ${book.bestRank}` : ''}</span>
-          <span>Độ tin cậy dữ liệu: <b>{book.confidence}%</b></span>
+          {book.referencePrice != null && <span>Giá tham khảo: <b>{formatPrice(book.referencePrice)}</b></span>}
+          {book.readCount != null && <span>Lượt đọc: <b>{formatCount(book.readCount)}</b></span>}
+          {book.viewCount != null && <span>Lượt xem: <b>{formatCount(book.viewCount)}</b></span>}
+          {book.salesCount != null && <span>Lượt bán: <b>{formatCount(book.salesCount)}</b></span>}
+          {book.averageRating != null && <span>Đánh giá: <b>{book.averageRating.toFixed(1)} / 5</b>{book.ratingCount != null ? ` · ${formatCount(book.ratingCount)} lượt` : ''}</span>}
+          {book.bestRank != null && <span>Xếp hạng: <b># {formatCount(book.bestRank)}</b></span>}
+          <span>Nguồn đối chiếu: <b>{book.sourceCount}</b></span>
         </div>
+        {!hasDemandEvidence && <p className="market-book-data-note">Đã xác minh thông tin sách từ nguồn công khai; hiện chưa có số liệu bán, đọc hoặc đánh giá để kết luận mức độ phổ biến.</p>}
         <p className="market-book-reason">{book.reason}</p>
         <div className="market-book-source-links">
           {book.sources.map((source) => (
