@@ -279,8 +279,9 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(
         IReadOnlyList<DateTime> pickupTimesUtc, CancellationToken ct)
     {
-        var times = pickupTimesUtc.Distinct().ToArray();
-        if (times.Length == 0) return new Dictionary<DateTime, int>();
+        // Use the instance List.Contains method for stable EF parameter extraction.
+        var times = pickupTimesUtc.Distinct().ToList();
+        if (times.Count == 0) return new Dictionary<DateTime, int>();
 
         return await _db.BorrowRecords.AsNoTracking()
             .Where(x => x.PickupAt.HasValue && times.Contains(x.PickupAt.Value)
