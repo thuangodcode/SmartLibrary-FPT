@@ -3,6 +3,7 @@ import {
   Bell,
   BookOpen,
   BookCopy,
+  BookPlus,
   Bookmark,
   Boxes,
   ChartNoAxesCombined,
@@ -16,14 +17,13 @@ import {
   Menu,
   PanelLeft,
   Sparkles,
-  KeyRound,
   RotateCcw,
   Users,
   Wallet,
   X,
-  Check,
   CircleHelp,
   MessagesSquare,
+  History,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -31,8 +31,6 @@ import smartLibraryLogo from '../../../assets/figma/auth-logo-fpt.png';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
 import { API_BASE_URL } from '../../../config';
-import { parseApiResponse } from '../../../lib/api';
-import { listInboxNotices, markInboxNoticeRead, type InboxNotice } from '../notificationsApi';
 import './LibrarianLayout.css';
 import './LibrarianPageTypography.css';
 
@@ -66,24 +64,11 @@ const navigation = [
   { label: 'Tin tức & Thông báo', to: '/librarian/news', icon: Bell, end: false },
   { label: 'Thống kê & báo cáo', to: '/librarian/reports', icon: ChartNoAxesCombined, end: false },
   { label: 'Thiết lập AI nghiệp vụ', to: '/librarian/ai-settings', icon: Sparkles, end: false },
+  { label: 'AI đề xuất sách nên nhập', to: '/librarian/ai-recommendations', icon: BookPlus, end: false },
+  { label: 'Lịch sử tìm sách AI', to: '/librarian/ai-search-history', icon: History, end: false },
 ];
 
 const EXPAND_DELAY_MS = 140;
-
-interface ApiEnvelope<T> {
-  success?: boolean;
-  data?: T;
-  error?: string;
-}
-
-interface ReportDecisionNotice {
-  id: string;
-  name: string;
-  templateName: string;
-  reportId: string | null;
-  lastReportStatus: string | null;
-  lastReviewComment: string | null;
-}
 
 export const LibrarianLayout: React.FC = () => {
   const { t } = useTranslation();
@@ -91,6 +76,7 @@ export const LibrarianLayout: React.FC = () => {
     'Tổng quan': 'shell.librarianOverview', 'Quản lý dịch vụ': 'shell.services', 'Quản lý sách': 'shell.books',
     'Duyệt người đọc': 'shell.approvals', 'Độc giả': 'shell.readers', 'Hỗ trợ độc giả': 'shell.readerSupport',
     'Tin tức & Thông báo': 'shell.news', 'Thống kê & báo cáo': 'shell.librarianReports', 'Thiết lập AI nghiệp vụ': 'shell.librarianAi',
+    'AI đề xuất sách nên nhập': 'shell.aiBookAcquisition',
     'Mượn sách': 'shell.circulationLoans', 'Trả sách': 'shell.circulationReturn', 'Đặt chỗ': 'shell.reservations',
     'Quá hạn & Sự cố': 'shell.overdue', 'Phí phạt': 'shell.fines', 'Đơn tiếp nhận': 'shell.supportRequests',
     'Phản hồi đơn': 'shell.supportReplies', 'Chat hỗ trợ': 'shell.supportReplies', 'Hồ sơ cá nhân': 'shell.profile',
@@ -106,10 +92,6 @@ export const LibrarianLayout: React.FC = () => {
   const [booksOpen, setBooksOpen] = useState(() => location.pathname.startsWith('/librarian/books'));
   const [supportOpen, setSupportOpen] = useState(() => location.pathname.startsWith('/librarian/support'));
   const [, setPendingCount] = useState<number | null>(null);
-  const [decisionNotices, setDecisionNotices] = useState<ReportDecisionNotice[]>([]);
-  const [inboxNotices, setInboxNotices] = useState<InboxNotice[]>([]);
-  const [notificationError, setNotificationError] = useState<string | null>(null);
-  const [dismissedNoticeIds, setDismissedNoticeIds] = useState<string[]>([]);
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -181,81 +163,6 @@ export const LibrarianLayout: React.FC = () => {
     };
     fetchPending();
   }, [accessToken]);
-
-  React.useEffect(() => {
-    const storageKey = `smartlibrary:report-decisions:${user?.email ?? 'librarian'}`;
-    const timer = window.setTimeout(() => {
-      try {
-        const saved = localStorage.getItem(storageKey);
-        const parsed: unknown = saved ? JSON.parse(saved) : [];
-        setDismissedNoticeIds(Array.isArray(parsed) && parsed.every((value): value is string => typeof value === 'string') ? parsed : []);
-      } catch {
-        setDismissedNoticeIds([]);
-      }
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [user?.email]);
-
-  React.useEffect(() => {
-    if (!accessToken) return undefined;
-    let cancelled = false;
-    const fetchDecisions = async () => {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/librarian/reports/requests`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-        });
-        const result = await parseApiResponse<ApiEnvelope<ReportDecisionNotice[]>>(response);
-        if (!response.ok || !result?.success || !result.data) {
-          throw new Error(result?.error || 'Không thể tải thông báo báo cáo.');
-        }
-        if (!cancelled) {
-          setDecisionNotices(result.data.filter((item) =>
-            item.lastReportStatus === 'Approved' || item.lastReportStatus === 'Rejected',
-          ));
-          setNotificationError(null);
-        }
-      } catch (caught) {
-        if (!cancelled) setNotificationError(caught instanceof Error ? caught.message : 'Không thể tải thông báo báo cáo.');
-      }
-      try {
-        const inbox = await listInboxNotices(accessToken);
-        if (!cancelled) setInboxNotices(inbox);
-      } catch {
-        if (!cancelled) setInboxNotices([]);
-      }
-    };
-    void fetchDecisions();
-    const timer = window.setInterval(() => void fetchDecisions(), 30000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [accessToken]);
-
-  const dismissDecision = (noticeId: string) => {
-    const next = [...new Set([...dismissedNoticeIds, noticeId])];
-    setDismissedNoticeIds(next);
-    try {
-      localStorage.setItem(`smartlibrary:report-decisions:${user?.email ?? 'librarian'}`, JSON.stringify(next));
-    } catch {
-      setNotificationError('Không thể lưu trạng thái đã xem của thông báo trên thiết bị này.');
-    }
-  };
-  const unreadDecisionCount = decisionNotices.filter((notice) => !dismissedNoticeIds.includes(notice.id)).length;
-  const unreadInboxCount = inboxNotices.filter((notice) => !notice.isRead).length;
-  const unreadCount = unreadDecisionCount + unreadInboxCount;
-
-  const dismissInbox = async (noticeId: string) => {
-    if (!accessToken) return;
-    try {
-      await markInboxNoticeRead(accessToken, noticeId);
-      setInboxNotices((current) => current.map((item) => (
-        item.id === noticeId ? { ...item, isRead: true } : item
-      )));
-    } catch (caught) {
-      setNotificationError(caught instanceof Error ? caught.message : 'Không đánh dấu được thông báo.');
-    }
-  };
 
   const handleLogout = () => {
     logout();
@@ -411,50 +318,6 @@ export const LibrarianLayout: React.FC = () => {
             <strong>{translateLabel(currentPage)}</strong>
           </div>
           <div className="lib-topbar-actions">
-            <details className="lib-notification-menu">
-              <summary className="lib-icon-button" aria-label={`Thông báo${unreadCount ? `, ${unreadCount} thông báo chưa xem` : ''}`}>
-                <Bell size={19} />
-                {unreadCount > 0 && <span className="lib-notification-count">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-              </summary>
-              <section className="lib-notification-popover" aria-label="Thông báo">
-                <header><strong>Thông báo</strong><span>{unreadCount} chưa xem</span></header>
-                {notificationError && <p className="lib-notification-error">{notificationError}</p>}
-                {inboxNotices.filter((notice) => notice.type === 'ai-key' || notice.type === 'ai-quota').slice(0, 6).map((notice) => (
-                  <article className={notice.isRead ? 'is-read' : ''} key={notice.id}>
-                    <div className="lib-notification-mark is-ai"><KeyRound size={15} /></div>
-                    <div className="lib-notification-copy">
-                      <strong>{notice.title}</strong>
-                      <span>{notice.message}</span>
-                      <Link to={notice.href || '/librarian/ai-settings'} onClick={() => { if (!notice.isRead) void dismissInbox(notice.id); }}>
-                        {t('shell.updateApiKey')}
-                      </Link>
-                    </div>
-                    {!notice.isRead && (
-                      <button type="button" onClick={() => void dismissInbox(notice.id)} aria-label="Đánh dấu đã xem"><Check size={15} /></button>
-                    )}
-                  </article>
-                ))}
-                {decisionNotices.length ? decisionNotices.slice(0, 8).map((notice) => (
-                  <article className={dismissedNoticeIds.includes(notice.id) ? 'is-read' : ''} key={notice.id}>
-                    <div className={`lib-notification-mark ${notice.lastReportStatus === 'Approved' ? 'is-approved' : 'is-rejected'}`}>
-                      {notice.lastReportStatus === 'Approved' ? <Check size={15}/> : <X size={15}/>}
-                    </div>
-                    <div className="lib-notification-copy">
-                      <strong>{notice.lastReportStatus === 'Approved' ? t('shell.reportApproved') : t('shell.reportRevision')}</strong>
-                      <span>{notice.name || notice.templateName}</span>
-                      {notice.lastReportStatus === 'Rejected' && notice.lastReviewComment && <p>{notice.lastReviewComment}</p>}
-                      {notice.reportId && <Link to={`/librarian/reports/${notice.reportId}`}>{t('shell.viewReport')}</Link>}
-                    </div>
-                    {!dismissedNoticeIds.includes(notice.id) && (
-                      <button type="button" onClick={() => dismissDecision(notice.id)} aria-label="Đánh dấu đã xem"><Check size={15}/></button>
-                    )}
-                  </article>
-                )) : !notificationError && inboxNotices.length === 0 ? (
-                  <p className="lib-notification-empty">{t('shell.noNotifications')}</p>
-                ) : null}
-              </section>
-            </details>
-            <span className="lib-topbar-divider" />
             <details className="lib-profile-menu" ref={profileMenuRef}>
               <summary className="lib-profile" aria-label={t('header.accountMenu')}>
                 {user?.avatarUrl

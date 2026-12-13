@@ -19,8 +19,14 @@ export interface CirculationStats {
   dueSoon: number;
   suggestedFinePerDay: number;
   borrowDays: number;
-  damageFee: number;
-  lostFee: number;
+  lightDamageCompensationFactor: number;
+  severeDamageCompensationFactor: number;
+  lostBookCompensationFactor: number;
+  pickupDaysAhead: number;
+  pickupMorningStartTime: string;
+  pickupMorningEndTime: string;
+  pickupAfternoonStartTime: string;
+  pickupAfternoonEndTime: string;
 }
 
 export interface CirculationLoan {
@@ -67,6 +73,7 @@ export interface CirculationIncident {
   bookTitle: string;
   readerName: string;
   overdueDays: number;
+  bookPrice?: number | null;
   suggestedOverdueFine?: number | null;
   hasRecordedOverdueFine?: boolean;
   replacementValue?: number | null;

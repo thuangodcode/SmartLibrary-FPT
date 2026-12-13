@@ -29,10 +29,19 @@ public class CirculationService
         var settings = await _repository.GetSettingsAsync(ct);
         var stats = await _repository.GetStatsAsync(settings.FinePerDay, ct);
         stats.BorrowDays = CirculationRules.BorrowDays(settings, null);
-        stats.DamageFee = settings.DamageFee;
-        stats.LostFee = settings.LostFee;
+        stats.PickupDaysAhead = settings.PickupDaysAhead;
+        stats.PickupMorningStartTime = settings.PickupMorningStartTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        stats.PickupMorningEndTime = settings.PickupMorningEndTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        stats.PickupAfternoonStartTime = settings.PickupAfternoonStartTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        stats.PickupAfternoonEndTime = settings.PickupAfternoonEndTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        stats.LightDamageCompensationFactor = settings.LightDamageCompensationFactor;
+        stats.SevereDamageCompensationFactor = settings.SevereDamageCompensationFactor;
+        stats.LostBookCompensationFactor = settings.LostBookCompensationFactor;
         return stats;
     }
+
+    public Task<CirculationSettings> GetPublicBorrowLimitsAsync(CancellationToken ct = default)
+        => _repository.GetSettingsAsync(ct);
 
     public async Task<int> GetBorrowableCopyCountAsync(Guid bookId, CancellationToken ct = default)
     {
@@ -154,36 +163,37 @@ public class CirculationService
         };
     }
 
-    public async Task<IReadOnlyList<PickupSlotDto>> GetPickupSlotsAsync(Guid? readerId = null, CancellationToken ct = default)
+    public async Task<PickupScheduleDto> GetPickupScheduleAsync(Guid? readerId = null, CancellationToken ct = default)
     {
         await ExpireUncollectedPickupsAsync(ct);
         var settings = await _repository.GetSettingsAsync(ct);
         var slots = CirculationRules.PickupSlots(settings, DateTimeOffset.UtcNow);
-        var counts = await _repository.GetPickupRequestCountsAsync(
-            slots.Select(slot => slot.PickupAt.UtcDateTime).ToList(), ct);
+        var pickupTimes = slots.Select(slot => slot.PickupAt.UtcDateTime).ToArray();
+        var requestsBySlot = await _repository.GetPickupRequestCountsAsync(pickupTimes, ct);
 
         int? readerRemainingQuota = null;
-        int? readerMaxCapacity = null;
+        int? readerCapacity = null;
         if (readerId.HasValue && readerId.Value != Guid.Empty)
         {
             var reader = await _repository.FindReaderAsync(readerId.Value.ToString(), ct);
             if (reader != null)
             {
-                var maxBooks = CirculationRules.MaxBooksFor(settings, reader.ReaderType) ?? settings.MaxBooks ?? settings.PickupCapacityPerSlot;
-                var activeLoans = await _repository.CountActiveLoansAsync(reader.Id, null, ct);
-                readerRemainingQuota = Math.Max(0, maxBooks - activeLoans);
-                readerMaxCapacity = maxBooks;
+                var maxBooks = CirculationRules.MaxBooksFor(settings, reader.ReaderType) ?? settings.MaxBooks;
+                if (maxBooks.HasValue)
+                {
+                    readerCapacity = maxBooks.Value;
+                    var activeLoans = await _repository.CountActiveLoansAsync(reader.Id, null, ct);
+                    readerRemainingQuota = Math.Max(0, maxBooks.Value - activeLoans);
+                }
             }
         }
 
-        return slots
+        var availableSlots = slots
             .Select(slot =>
             {
-                var slotRemaining = Math.Max(0, slot.Capacity - counts.GetValueOrDefault(slot.PickupAt.UtcDateTime));
-                var remaining = readerRemainingQuota.HasValue
-                    ? Math.Min(slotRemaining, readerRemainingQuota.Value)
-                    : slotRemaining;
-                var capacity = readerMaxCapacity ?? slot.Capacity;
+                var capacity = Math.Min(slot.Capacity, readerCapacity ?? slot.Capacity);
+                var slotRemaining = Math.Max(0, slot.Capacity - requestsBySlot.GetValueOrDefault(slot.PickupAt.UtcDateTime));
+                var remaining = Math.Min(capacity, Math.Min(slotRemaining, readerRemainingQuota ?? capacity));
                 return slot with
                 {
                     RemainingCapacity = remaining,
@@ -192,6 +202,7 @@ public class CirculationService
             })
             .Where(slot => slot.RemainingCapacity > 0)
             .ToList();
+        return new PickupScheduleDto(settings.PickupDaysAhead, CirculationRules.PickupSessions(settings), availableSlots);
     }
 
     // Mượn tại quầy: thủ thư lập phiếu luôn, chiếm bản sao ngay.
@@ -231,7 +242,7 @@ public class CirculationService
 
             var now = DateTime.UtcNow;
             MarkBorrowed(copy);
-            var isMorning = CirculationRules.IsMorning(now);
+            var isMorning = CirculationRules.IsMorning(now, currentSettings);
             var loan = new BorrowRecord
             {
                 ReaderId = reader.Id,
@@ -239,7 +250,7 @@ public class CirculationService
                 LibrarianId = librarianId == Guid.Empty ? null : librarianId,
                 Status = BorrowStatus.Borrowed,
                 BorrowDate = now,
-                DueDate = CirculationRules.CalculateDueDate(now, borrowDays, isMorning),
+                DueDate = CirculationRules.CalculateDueDate(now, borrowDays, isMorning, currentSettings),
                 Notes = "Thủ thư lập phiếu tại quầy."
             };
             await _repository.AddLoanAsync(loan, ct);
@@ -288,10 +299,9 @@ public class CirculationService
             return Result<CirculationLoanDto>.Failure("Nhập mã vạch sách cần trả.");
         if (request.Notes?.Length > 2000)
             return Result<CirculationLoanDto>.Failure("Ghi chú tối đa 2000 ký tự.");
-        if (!string.IsNullOrWhiteSpace(request.Condition) &&
-            (!Enum.TryParse<BookCondition>(request.Condition, true, out var validCondition) || !Enum.IsDefined(validCondition)))
+        if (!TryParseReturnCondition(request.Condition, out var condition, out var returnSeverity))
             return Result<CirculationLoanDto>.Failure("Tình trạng sách không hợp lệ.");
-        if (ParseCondition(request.Condition) is BookCondition.Damaged or BookCondition.Lost && string.IsNullOrWhiteSpace(request.Notes))
+        if (condition is BookCondition.Damaged or BookCondition.Lost && string.IsNullOrWhiteSpace(request.Notes))
             return Result<CirculationLoanDto>.Failure("Mô tả tình trạng hư hỏng hoặc lý do thất lạc trước khi xác nhận.");
 
         var settings = await _repository.GetSettingsAsync(ct);
@@ -312,12 +322,11 @@ public class CirculationService
             if (loan.BookCopy is not null)
                 await _repository.LockReservationBookAsync(loan.BookCopy.BookId, ct);
             var now = DateTime.UtcNow;
-            var condition = ParseCondition(request.Condition);
             var overdueDays = CirculationRules.CalendarOverdueDays(loan.DueDate, now);
             var isLostOrDamaged = condition is BookCondition.Damaged or BookCondition.Lost;
 
             if (loan.BookCopy?.Condition == BookCondition.LightDamaged && condition is BookCondition.New or BookCondition.Good or BookCondition.Fair)
-                return Result<CirculationLoanDto>.Failure("Bản sao đã hư nhẹ. Chọn hư nhẹ đã xác minh nếu không có hư hỏng mới; việc phục hồi cần kiểm tra riêng.");
+                condition = BookCondition.LightDamaged;
             if (condition == BookCondition.LightDamaged && loan.BookCopy?.Condition != BookCondition.LightDamaged)
                 return Result<CirculationLoanDto>.Failure("Hư nhẹ mới cần ghi nhận Hư hỏng rồi xác minh mức độ.");
             if (!isLostOrDamaged && await _repository.HasOpenIncidentAsync(loan.Id, ct))
@@ -339,7 +348,7 @@ public class CirculationService
             Reservation? readyReservation = null;
             if (isLostOrDamaged)
             {
-                incidentOpened = await OpenIncidentIfNeededAsync(loan, condition, librarianId, ct, request.Notes);
+                incidentOpened = await OpenIncidentIfNeededAsync(loan, condition, librarianId, ct, request.Notes, returnSeverity);
                 var openId = await _repository.GetOpenIncidentIdAsync(loan.Id, ct);
                 if (openId.HasValue)
                 {
@@ -348,6 +357,8 @@ public class CirculationService
                     if (existingIncident is not null)
                     {
                         existingIncident.Kind = condition == BookCondition.Lost ? BookIncidentKind.Lost : BookIncidentKind.Damage;
+                        if (returnSeverity != BookIncidentSeverity.Unknown)
+                            existingIncident.Severity = returnSeverity;
                         existingIncident.Description = AppendNote(existingIncident.Description, $"Nhận trả {FormatPickup(now)}: {request.Notes!.Trim()}");
                     }
                 }
@@ -447,7 +458,6 @@ public class CirculationService
             if (loan.Status != BorrowStatus.Pending)
                 return Result<CirculationLoanDto>.Failure("Yêu cầu này không còn chờ xác nhận.");
             await _repository.LockBorrowReaderAsync(loan.ReaderId, ct);
-            await _repository.LockPickupSlotAsync(loan.PickupAt ?? DateTime.UtcNow, ct);
             var currentSettings = await _repository.GetSettingsAsync(ct);
             var currentReader = await _repository.FindReaderAsync(loan.ReaderId.ToString(), ct);
             if (currentReader is null)
@@ -466,7 +476,7 @@ public class CirculationService
             {
                 if (!await _repository.TryClaimCopyAsync(loan.BookCopyId, ct))
                     return Result<CirculationLoanDto>.Failure("Bản sao vừa được người khác mượn hoặc không còn sẵn sàng.");
-                MarkBorrowed(loan.BookCopy);
+                loan.BookCopy.IsAvailable = false;
             }
 
             var acceptedAt = DateTime.UtcNow;
@@ -529,10 +539,11 @@ public class CirculationService
             loan.Status = BorrowStatus.Borrowed;
             loan.LibrarianId = librarianId == Guid.Empty ? loan.LibrarianId : librarianId;
             loan.BorrowDate = now;
+            MarkBorrowed(loan.BookCopy);
             var isMorning = loan.PickupAt.HasValue
-                ? CirculationRules.IsMorning(loan.PickupAt.Value)
-                : CirculationRules.IsMorning(now);
-            loan.DueDate = CirculationRules.CalculateDueDate(now, borrowDays, isMorning);
+                ? CirculationRules.IsMorning(loan.PickupAt.Value, settings)
+                : CirculationRules.IsMorning(now, settings);
+            loan.DueDate = CirculationRules.CalculateDueDate(now, borrowDays, isMorning, settings);
             await AddExternalServiceFeeAsync(loan, reader, settings, renewal: false, ct);
             await CompleteReservationAsync(loan.ReaderId, loan.BookCopy.BookId, now, ct);
             var student = string.IsNullOrWhiteSpace(reader.StudentId) ? "Chưa có mã sinh viên" : reader.StudentId;
@@ -563,10 +574,12 @@ public class CirculationService
             if (loan.BookCopy is not null)
                 SetCopyAvailability(loan.BookCopy, loan.BookCopy.Condition, loan.BookCopy.Condition is not (BookCondition.Damaged or BookCondition.Lost));
             await NotifyAsync(loan.ReaderId, "Yêu cầu mượn bị từ chối",
-                $"Thủ thư đã từ chối yêu cầu mượn “{loan.BookCopy?.Book?.Title}”. Bản sao đã được trả về kho.", "borrow", ct, entityId: loan.Id);
+                $"Thủ thư đã từ chối yêu cầu mượn “{loan.BookCopy?.Book?.Title}”. Bản sao đã được bỏ giữ; vị trí sách được giữ nguyên.", "borrow", ct, entityId: loan.Id);
             await _unitOfWork.SaveChangesAsync(ct);
             if (loan.BookCopy is not null)
             {
+                var settings = await _repository.GetSettingsAsync(ct);
+                await ReadyNextReservationAsync(loan.BookCopy.BookId, settings, ct);
                 await _repository.NotifyShelfRestockIfNeededAsync(loan.BookCopy.BookId, loan.BookCopy.Book?.Title, ct);
                 await _unitOfWork.SaveChangesAsync(ct);
             }
@@ -623,9 +636,9 @@ public class CirculationService
             if (renewalReader is null)
                 return Result<CirculationLoanDto>.Failure("Không tìm thấy hồ sơ độc giả của phiếu mượn.");
             var isMorning = loan.PickupAt.HasValue
-                ? CirculationRules.IsMorning(loan.PickupAt.Value)
-                : (loan.DueDate.HasValue ? CirculationRules.IsMorningDue(loan.DueDate.Value) : CirculationRules.IsMorning(now));
-            loan.DueDate = CirculationRules.CalculateDueDate(baseDate, days, isMorning);
+                ? CirculationRules.IsMorning(loan.PickupAt.Value, settings)
+                : (loan.DueDate.HasValue ? CirculationRules.IsMorningDue(loan.DueDate.Value, settings) : CirculationRules.IsMorning(now, settings));
+            loan.DueDate = CirculationRules.CalculateDueDate(baseDate, days, isMorning, settings);
             loan.RenewalCount += 1;
             loan.Status = BorrowStatus.Borrowed;
             await AddExternalServiceFeeAsync(loan, renewalReader, settings, renewal: true, ct);
@@ -939,7 +952,10 @@ public class CirculationService
             if (await _repository.HasActiveLoanAsync(incident.BookCopyId, null, ct))
                 return Result<CirculationIncidentDto>.Failure("Bản sao đang có phiếu mở khác. Hãy kiểm tra lại trước khi xác nhận.");
             var error = CirculationRules.ValidateIncidentConfirmation(
-                incident.Kind, incident.Status, severity, settings.DamageFee, settings.LostFee);
+                incident.Kind, incident.Status, severity,
+                settings.LightDamageCompensationFactor, settings.SevereDamageCompensationFactor,
+                settings.LostBookCompensationFactor,
+                incident.BookCopy?.Book?.Price);
             if (error is not null)
                 return Result<CirculationIncidentDto>.Failure(error);
             if (await _repository.HasCompensationFineAsync(incident.BorrowRecordId, ct) || incident.CompensationFineId.HasValue)
@@ -951,7 +967,9 @@ public class CirculationService
                 incident.Kind = BookIncidentKind.Lost;
 
             var now = DateTime.UtcNow;
-            var compensation = CirculationRules.PolicyFee(settings, severity);
+            var bookPrice = incident.BookCopy?.Book?.Price ?? 0m;
+            var compensationFactor = CirculationRules.CompensationFactor(settings, severity);
+            var compensation = CirculationRules.CalculateCompensation(bookPrice, compensationFactor);
             var compensationFine = NewFine(
                 incident.BorrowRecordId, incident.ReaderId, compensation,
                 CirculationRules.CompensationReason(severity), $"incident:{incident.Id}");
@@ -974,8 +992,8 @@ public class CirculationService
             }
 
             incident.Severity = severity;
-            incident.ReplacementValue = severity == BookIncidentSeverity.Light ? null : compensation;
-            incident.AssessedFee = severity == BookIncidentSeverity.Light ? compensation : null;
+            incident.ReplacementValue = severity == BookIncidentSeverity.Lost ? bookPrice : null;
+            incident.AssessedFee = severity == BookIncidentSeverity.Lost ? null : compensation;
             incident.IncludeOverdue = overdueFine is not null;
             incident.CompensationFineId = compensationFine.Id;
             incident.OverdueFineId = overdueFine?.Id;
@@ -983,7 +1001,7 @@ public class CirculationService
             incident.ConfirmedAt = now;
             incident.Status = BookIncidentStatus.CompensationPending;
             incident.Description = AppendNote(incident.Description, string.IsNullOrWhiteSpace(request.Notes)
-                ? $"Đã xác nhận {severity}. Bồi thường {compensation:0}đ. Không tự khóa tài khoản."
+                ? $"Đã xác nhận {severity}. Mệnh giá {bookPrice:0}đ × hệ số {compensationFactor:0.##} = bồi thường {compensation:0}đ. Không tự khóa tài khoản."
                 : request.Notes.Trim());
             if (incident.BookCopy != null)
                 SetCopyAvailability(
@@ -992,7 +1010,7 @@ public class CirculationService
                     CirculationRules.CopyAvailableAfterConfirm(severity));
 
             await NotifyAsync(incident.ReaderId, "Bồi thường tài liệu",
-                $"Thư viện đã xác nhận bồi thường {compensation:0}đ"
+                $"Thư viện đã xác nhận bồi thường {compensation:0}đ (mệnh giá {bookPrice:0}đ × hệ số {compensationFactor:0.##})"
                 + (overdueFine is null ? "." : $" và phí quá hạn {overdueFine.Amount:0}đ."),
                 "return", ct, entityId: incident.BorrowRecordId);
             await _unitOfWork.SaveChangesAsync(ct);
@@ -1138,7 +1156,7 @@ public class CirculationService
                     || loan.PickupAt is null)
                     return null;
 
-                var deadlineUtc = CirculationRules.GetPickupDeadlineUtc(loan.PickupAt.Value);
+                var deadlineUtc = CirculationRules.GetPickupDeadlineUtc(loan.PickupAt.Value, settings);
                 if (nowUtc <= deadlineUtc.AddMinutes(pickupGraceMinutes))
                     return null;
 
@@ -1147,7 +1165,7 @@ public class CirculationService
                 if (loan.BookCopy is not null)
                     SetCopyAvailability(loan.BookCopy, loan.BookCopy.Condition, loan.BookCopy.Condition is not (BookCondition.Damaged or BookCondition.Lost));
                 await NotifyAsync(loan.ReaderId, "Yêu cầu mượn đã hết hạn",
-                    $"Yêu cầu nhận “{loan.BookCopy?.Book?.Title}” đã tự hủy vì bạn không đến trong buổi hẹn. Bản sao đã được trả về kho.",
+                    $"Yêu cầu nhận “{loan.BookCopy?.Book?.Title}” đã tự hủy vì bạn không đến trong buổi hẹn. Bản sao đã được bỏ giữ; vị trí sách được giữ nguyên.",
                     "borrow", ct, entityId: loan.Id);
                 await _unitOfWork.SaveChangesAsync(ct);
                 if (loan.BookCopy is not null)
@@ -1428,7 +1446,6 @@ public class CirculationService
         return await _repository.InTransactionAsync(async () =>
         {
             await _repository.LockBorrowReaderAsync(readerId, ct);
-            await _repository.LockPickupSlotAsync(pickupAt.UtcDateTime, ct);
 
             var currentSettings = await _repository.GetSettingsAsync(ct);
             var currentReader = await _repository.FindReaderAsync(readerId.ToString(), ct);
@@ -1445,9 +1462,10 @@ public class CirculationService
             if (!CirculationRules.IsPickupSlot(currentSettings, pickupAt, DateTimeOffset.UtcNow))
                 return Result<CirculationLoanDto>.Failure("Khung giờ nhận sách không còn hợp lệ. Vui lòng chọn lại.");
 
-            var requestsInSlot = await _repository.CountPickupRequestsAsync(pickupAt.UtcDateTime, ct);
-            if (requestsInSlot >= currentSettings.PickupCapacityPerSlot)
-                return Result<CirculationLoanDto>.Failure("Khung giờ này đã đủ số lượt nhận. Vui lòng chọn khung giờ khác.");
+            await _repository.LockPickupSlotAsync(pickupAt.UtcDateTime, ct);
+            var pickupRequests = await _repository.CountPickupRequestsAsync(pickupAt.UtcDateTime, ct);
+            if (pickupRequests >= Math.Max(1, currentSettings.PickupCapacityPerSlot))
+                return Result<CirculationLoanDto>.Failure("Khung giờ nhận sách đã đủ số lượt. Vui lòng chọn khung giờ khác.");
 
             var copy = await _repository.FindAvailableCopyForBookAsync(bookId, ct);
             var copyError = await CheckCopyAsync(copy, readerId, ct);
@@ -1456,10 +1474,11 @@ public class CirculationService
             if (!await _repository.TryClaimCopyAsync(copy!.Id, ct))
                 return Result<CirculationLoanDto>.Failure("Bản sao vừa được độc giả khác đặt. Vui lòng thử lại.");
 
-            MarkBorrowed(copy);
-            var isMorning = CirculationRules.IsMorning(pickupAt.UtcDateTime);
+            // A request holds the copy on its shelf; only physical handoff removes it.
+            copy.IsAvailable = false;
+            var isMorning = CirculationRules.IsMorning(pickupAt.UtcDateTime, currentSettings);
             var borrowDays = CirculationRules.BorrowDays(currentSettings, copy.Book?.Language);
-            var expectedDueDate = borrowDays > 0 ? CirculationRules.CalculateDueDate(pickupAt.UtcDateTime, borrowDays, isMorning) : (DateTime?)null;
+            var expectedDueDate = borrowDays > 0 ? CirculationRules.CalculateDueDate(pickupAt.UtcDateTime, borrowDays, isMorning, currentSettings) : (DateTime?)null;
             var loan = new BorrowRecord
             {
                 ReaderId = readerId,
@@ -1532,14 +1551,15 @@ public class CirculationService
     }
 
     private async Task<bool> OpenIncidentIfNeededAsync(
-        BorrowRecord loan, BookCondition condition, Guid librarianId, CancellationToken ct, string? returnNotes = null)
+        BorrowRecord loan, BookCondition condition, Guid librarianId, CancellationToken ct,
+        string? returnNotes = null, BookIncidentSeverity severity = BookIncidentSeverity.Unknown)
     {
         loan.Notes = AppendNote(loan.Notes, condition == BookCondition.Lost
             ? CirculationRules.LostNote
             : CirculationRules.DamagedNote);
         if (await _repository.HasOpenIncidentAsync(loan.Id, ct) || await _repository.HasCompensationFineAsync(loan.Id, ct))
             return false;
-        var incident = CirculationRules.CreatePendingIncident(loan.Id, loan.BookCopyId, loan.ReaderId, condition, librarianId);
+        var incident = CirculationRules.CreatePendingIncident(loan.Id, loan.BookCopyId, loan.ReaderId, condition, librarianId, severity);
         incident.Description = AppendNote(incident.Description, $"Nhận trả {FormatPickup(DateTime.UtcNow)}: {returnNotes?.Trim()}");
         await _repository.AddIncidentAsync(incident, ct);
         return true;
@@ -1740,6 +1760,37 @@ public class CirculationService
 
     private static BookCondition ParseCondition(string? value)
         => Enum.TryParse<BookCondition>(value, true, out var parsed) ? parsed : BookCondition.Good;
+
+    private static bool TryParseReturnCondition(
+        string? value, out BookCondition condition, out BookIncidentSeverity severity)
+    {
+        severity = BookIncidentSeverity.Unknown;
+        switch (value?.Trim().ToLowerInvariant())
+        {
+            case "light":
+            case "hư hỏng nhẹ":
+                condition = BookCondition.Damaged;
+                severity = BookIncidentSeverity.Light;
+                return true;
+            case "severe":
+            case "hư hỏng nặng":
+                condition = BookCondition.Damaged;
+                severity = BookIncidentSeverity.Severe;
+                return true;
+            case "lost":
+            case "thất lạc":
+                condition = BookCondition.Lost;
+                severity = BookIncidentSeverity.Lost;
+                return true;
+            default:
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    condition = BookCondition.Good;
+                    return true;
+                }
+                return Enum.TryParse(value, true, out condition) && Enum.IsDefined(condition);
+        }
+    }
 
     private static string FormatDue(DateTime? value)
         => FormatPickup(value);

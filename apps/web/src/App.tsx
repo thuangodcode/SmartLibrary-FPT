@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import PageLoading from './components/ui/PageLoading';
 import { RoleGuard } from './features/auth/components/RoleGuard';
 import { useAuthStore } from './features/auth/store/useAuthStore';
@@ -25,6 +25,8 @@ const LibrarianReportsPage = lazy(() => import('./features/librarian/pages/Libra
 const LibrarianReportDetailPage = lazy(() => import('./features/librarian/pages/LibrarianReportDetailPage'));
 const LibrarianModulePage = lazy(() => import('./features/librarian/pages/LibrarianModulePage'));
 const LibrarianAiPage = lazy(() => import('./features/librarian/pages/LibrarianAiPage'));
+const LibrarianAiRecommendationsPage = lazy(() => import('./features/librarian/pages/LibrarianAiRecommendationsPage'));
+const LibrarianAiSearchHistoryPage = lazy(() => import('./features/librarian/pages/LibrarianAiSearchHistoryPage'));
 const AdminAiSettingsPage = lazy(() => import('./features/admin/pages/AdminAiSettingsPage'));
 const LibrarianCategoriesPage = lazy(() => import('./features/librarian/pages/LibrarianCategoriesPage'));
 const LibrarianCopiesPage = lazy(() => import('./features/librarian/pages/LibrarianCopiesPage'));
@@ -69,6 +71,16 @@ function LibrarianBooksEntry() {
     : <LibrarianCategoriesPage />;
 }
 
+function ScrollToTop() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [pathname]);
+
+  return null;
+}
+
 function App() {
   const hydrate = useAuthStore((s) => s.hydrate);
   const role = useAuthStore((s) => s.user?.role);
@@ -105,6 +117,7 @@ function App() {
 
   return (
     <>
+    <ScrollToTop />
     <Suspense fallback={<PageLoading />}>
     <PinnedNewsPoster />
     <Routes>
@@ -163,7 +176,8 @@ function App() {
         <Route path="loans" element={<LibrarianModulePage />} />
         <Route path="fines" element={<LibrarianModulePage />} />
         <Route path="ai-settings" element={<LibrarianAiPage />} />
-        <Route path="ai-recommendations" element={<Navigate to="/librarian/ai-settings" replace />} />
+        <Route path="ai-recommendations" element={<LibrarianAiRecommendationsPage />} />
+        <Route path="ai-search-history" element={<LibrarianAiSearchHistoryPage />} />
         <Route path="circulation" element={<Navigate to="/librarian/circulation/loans" replace />} />
         <Route path="circulation/direct-borrow" element={<DirectCheckoutPage />} />
         <Route path="circulation/incidents/:incidentId" element={<CirculationIncidentDetailPage />} />
@@ -198,6 +212,8 @@ function App() {
         <Route path="policies/:policyCode" element={<AdminPoliciesPage mode="view" />} />
         <Route path="regulations" element={<AdminRegulationsPage />} />
         <Route path="regulations/create" element={<AdminRegulationsPage mode="create" />} />
+        <Route path="regulations/pickup-schedule" element={<AdminRegulationsPage mode="pickup-view" />} />
+        <Route path="regulations/pickup-schedule/edit" element={<AdminRegulationsPage mode="pickup-edit" />} />
         <Route path="regulations/:regulationId/edit" element={<AdminRegulationsPage mode="edit" />} />
         <Route path="regulations/:regulationId" element={<AdminRegulationsPage mode="view" />} />
         <Route path="ai-settings" element={<AdminAiSettingsPage />} />

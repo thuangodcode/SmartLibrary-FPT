@@ -274,7 +274,7 @@ public class RagIndexer : IRagIndexer
     {
         var parameters = string.Join(
             "; ",
-            policy.Parameters.Select(param => $"{param.DisplayLabel ?? param.ParamKey}={param.ParamValue}"));
+            policy.Parameters.Select(param => $"{param.ParamKey}={param.ParamValue} ({param.DisplayLabel ?? param.ParamKey})"));
         var title = $"{policy.Code} · {policy.Name}";
 
         var builder = new StringBuilder();
@@ -285,11 +285,10 @@ public class RagIndexer : IRagIndexer
         builder.AppendLine($"Mô tả: {policy.Description}");
         builder.AppendLine($"Tham số: {parameters}");
 
-        // Thêm context tự nhiên cho embedding hiểu rõ hơn
+        // Keep embeddings specific to this rule. Shared words such as "mượn",
+        // "gia hạn" and "phí" made unrelated policies nearly indistinguishable.
         builder.AppendLine();
-        builder.AppendLine($"Chính sách \"{policy.Name}\" quy định về {policy.Description}");
-        builder.AppendLine("Từ khóa: chính sách, quy định, thư viện, mượn sách, trả sách, gia hạn, phí phạt, "
-            + "policy, library rules, borrowing, returning, renewal, fine, overdue");
+        builder.AppendLine($"Chính sách \"{policy.Name}\" thuộc nhóm {policy.PolicyType}: {policy.Description}. Tham số áp dụng: {parameters}");
 
         return (title, builder.ToString().Trim());
     }

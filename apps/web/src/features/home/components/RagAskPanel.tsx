@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ArrowUp, BookOpen, CircleHelp, LibraryBig, LoaderCircle, Mic, MicOff, RotateCcw, Sparkles, X } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import {
@@ -36,6 +36,7 @@ const TOPICS = [
   { id: 'services', label: 'Dịch vụ & tiện ích', description: 'Tra cứu, đặt trước và các dịch vụ khác', icon: LibraryBig, questions: ['Làm sao để đặt trước một cuốn sách đang được mượn?', 'Thư viện có những dịch vụ nào?'] },
   { id: 'general', label: 'Câu hỏi chung', description: 'Thông tin thư viện hoặc chủ đề khác', icon: Sparkles, questions: DEFAULT_QUESTIONS },
 ];
+const VISIBLE_TOPICS = TOPICS.slice(0, 3);
 
 type ChatTopic = typeof TOPICS[number];
 
@@ -96,7 +97,7 @@ function answerSuggestedQuestion(questionText: string, policies: ReaderPolicyAns
     const relevantKeys: Record<string, string[]> = {
       BorrowLimit: ['max_books'],
       BorrowDuration: ['max_days', 'max_days_vi', 'renewal_days', 'max_renewals'],
-      FineFee: ['overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee'],
+      FineFee: ['overdue_fee_per_day', 'light_damage_compensation_factor', 'severe_damage_compensation_factor', 'lost_book_compensation_factor'],
       Reservation: ['allow_reservation', 'hold_hours', 'pickup_deadline_hours'],
     };
     const dynamicDetails = knowledge.parameters.filter((parameter) => relevantKeys[knowledge.policyType]?.includes(parameter.key));
@@ -137,6 +138,7 @@ function friendlyAskError(error: unknown): string {
 }
 
 const RagAskPanel = () => {
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const accessToken = useAuthStore((state) => state.accessToken);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -200,8 +202,11 @@ const RagAskPanel = () => {
     setSelectedTopic(topic);
     setSessionActive(true);
     if (isSuggestedQuestion && firstQuestion.trim().length >= 3) {
-      const id = ++nextIdRef.current;
-      setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      if (topic.id === 'books') void runAsk(firstQuestion, undefined, topic, true);
+      else {
+        const id = ++nextIdRef.current;
+        setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      }
     } else if (firstQuestion.trim().length >= 3) void runAsk(firstQuestion, undefined, topic, true);
     else window.setTimeout(() => questionRef.current?.focus(), 0);
   };
@@ -241,7 +246,7 @@ const RagAskPanel = () => {
       : [...current, { id, question: prompt.trim(), loading: true }]);
 
     try {
-      const result = await askRag(accessToken, prompt.trim(), conversationContext);
+      const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
       setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
     } catch (askError) {
       const message = askError instanceof Error ? askError.message : '';
@@ -249,7 +254,7 @@ const RagAskPanel = () => {
         || message.length > 180;
       if (shouldRetry) {
         try {
-          const result = await askRag(accessToken, prompt.trim(), conversationContext);
+          const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
           setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
           return;
         } catch (retryError) {
@@ -360,7 +365,7 @@ const RagAskPanel = () => {
             <button type="button" className="rag-ask-close" onClick={() => setIsOpen(false)} aria-label="Đóng trợ lý AI"><X size={18} /></button>
           </div>
           {!isAuthenticated || !accessToken ? (
-            <p className="rag-ask-hint rag-ask-login">Đăng nhập để trò chuyện với trợ lý thư viện. <Link to="/login">Đăng nhập</Link></p>
+            <p className="rag-ask-hint rag-ask-login">Đăng nhập để trò chuyện với trợ lý thư viện. <Link to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`}>Đăng nhập</Link></p>
           ) : (
             <>
               {!sessionActive ? (
@@ -370,7 +375,7 @@ const RagAskPanel = () => {
                     <div><strong>Hôm nay bạn muốn tìm hiểu điều gì?</strong><p>Chọn một chủ đề để trợ lý tập trung vào đúng thông tin bạn cần.</p></div>
                   </div>
                   <div className="rag-topic-grid" role="radiogroup" aria-label="Chủ đề trò chuyện">
-                    {TOPICS.map((topic) => {
+                    {VISIBLE_TOPICS.map((topic) => {
                       const TopicIcon = topic.icon;
                       return <button type="button" role="radio" aria-checked={selectedTopic?.id === topic.id} className={`rag-topic-option${selectedTopic?.id === topic.id ? ' is-selected' : ''}`} key={topic.id} onClick={() => setSelectedTopic(topic)}>
                         <span><TopicIcon size={17} /></span><strong>{topic.label}</strong><small>{topic.description}</small>
@@ -449,7 +454,10 @@ const RagAskPanel = () => {
                   <span>Câu hỏi gợi ý</span>
                   <div>
                     {questionsForTopic(selectedTopic, suggestions).slice(0, 4).map((item) => (
-                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }])}>{item}</button>
+                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => {
+                        if (selectedTopic.id === 'books') void runAsk(item, undefined, selectedTopic);
+                        else setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }]);
+                      }}>{item}</button>
                     ))}
                     {loadingSuggestions && <small>Đang cập nhật…</small>}
                   </div>

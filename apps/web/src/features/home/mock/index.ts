@@ -394,7 +394,7 @@ export const MOCK_FAQS: FaqItem[] = [
   {
     id: 'f1',
     question: 'Tôi được mượn tối đa bao nhiêu cuốn sách cùng một lúc?',
-    answer: 'Số sách được mượn và thời hạn mượn theo chính sách hiện hành do Admin cấu hình. Bạn xem hạn trả trên phiếu mượn sau khi Thủ thư xác nhận.',
+    answer: 'Hạn mức đang áp dụng được hiển thị theo nhóm độc giả ở mục này. Hạn trả cụ thể được ghi trên phiếu mượn sau khi Thủ thư xác nhận.',
     category: 'Quy định mượn'
   },
   {
@@ -406,7 +406,7 @@ export const MOCK_FAQS: FaqItem[] = [
   {
     id: 'f3',
     question: 'Làm thế nào để gia hạn thêm thời gian giữ sách?',
-    answer: 'Bạn có thể vào mục "Lịch sử mượn" và bấm "Gia hạn". Số lần gia hạn và số ngày mỗi lần do Admin cấu hình. Hệ thống sẽ từ chối nếu vượt giới hạn hoặc chưa đủ điều kiện.',
+    answer: 'Vào mục "Lịch sử mượn" và chọn "Gia hạn" trên phiếu đủ điều kiện. Số lượt còn lại và thời gian được gia hạn hiển thị trong chính sách Gia hạn đang áp dụng.',
     category: 'Gia hạn'
   },
   {

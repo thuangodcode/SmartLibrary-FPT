@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownToLine,
-  ArrowLeft,
   ChartNoAxesCombined,
   CheckCircle2,
   Clock,
@@ -10,10 +9,13 @@ import {
   LoaderCircle,
   MessageSquareText,
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import './LibrarianReportsPage.css';
 
 interface ApiEnvelope<T> {
@@ -74,6 +76,8 @@ const LibrarianReportDetailPage: React.FC = () => {
   const [report, setReport] = useState<ReportDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [rowsPage, setRowsPage] = useState(1);
+  const rowsPageSize = 20;
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -138,11 +142,7 @@ const LibrarianReportDetailPage: React.FC = () => {
 
   return (
     <div className="lib-reports-page">
-      <div className="lib-panel-header" style={{ marginBottom: 4 }}>
-        <Link to="/librarian/reports" className="lib-btn lib-btn-secondary" style={{ textDecoration: 'none' }}>
-          <ArrowLeft size={15} /> Quay lại danh sách
-        </Link>
-      </div>
+      <LibrarianBackButton label="Quay lại danh sách" to="/librarian/reports" />
 
       <header className="lib-reports-header">
         <div>
@@ -258,7 +258,7 @@ const LibrarianReportDetailPage: React.FC = () => {
                 </thead>
                 <tbody>
                   {report.rows.length ? (
-                    report.rows.map((row, idx) => (
+                    paginateItems(report.rows, rowsPage, rowsPageSize).map((row, idx) => (
                       <tr key={idx} className={isFinanceReport && row.category.toLocaleLowerCase('vi').startsWith('tổng') ? 'lib-report-total-row' : undefined}>
                         <td>{isFinanceReport && row.category.toLocaleLowerCase('vi').startsWith('tổng') ? '—' : formatDate(row.date)}</td>
                         <td><strong>{row.category}</strong></td>
@@ -274,6 +274,7 @@ const LibrarianReportDetailPage: React.FC = () => {
                   )}
                 </tbody>
               </table>
+              <TablePagination page={rowsPage} pageSize={rowsPageSize} totalItems={report.rows.length} onPageChange={setRowsPage} label="dòng" />
             </div>
           </section>
         )

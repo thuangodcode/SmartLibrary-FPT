@@ -3,6 +3,7 @@ using SmartLibrary.Application.Features.Users;
 using SmartLibrary.Application.Features.Users.DTOs;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
+using SmartLibrary.Infrastructure.Text;
 
 namespace SmartLibrary.Infrastructure.Persistence.Repositories;
 
@@ -30,13 +31,13 @@ public class ReaderRepository : IReaderRepository
 
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var lowerQ = query.Trim().ToLower();
+            var lowerQ = VietnameseText.Fold(query);
             q = q.Where(u =>
-                u.FullName.ToLower().Contains(lowerQ) ||
-                u.Email.ToLower().Contains(lowerQ) ||
+                AppDbContext.Unaccent(u.FullName.ToLower()).Contains(lowerQ) ||
+                AppDbContext.Unaccent(u.Email.ToLower()).Contains(lowerQ) ||
                 (u.Phone != null && u.Phone.Contains(lowerQ)) ||
-                (u.StudentId != null && u.StudentId.ToLower().Contains(lowerQ)) ||
-                (u.TeacherId != null && u.TeacherId.ToLower().Contains(lowerQ)));
+                (u.StudentId != null && AppDbContext.Unaccent(u.StudentId.ToLower()).Contains(lowerQ)) ||
+                (u.TeacherId != null && AppDbContext.Unaccent(u.TeacherId.ToLower()).Contains(lowerQ)));
         }
 
         if (status.HasValue)

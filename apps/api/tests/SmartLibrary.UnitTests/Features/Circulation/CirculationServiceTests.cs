@@ -21,8 +21,9 @@ public class CirculationServiceTests
         MaxRenewals = 4,
         RenewalDays = 14,
         FinePerDay = 5000,
-        DamageFee = 10000,
-        LostFee = 200000,
+        LightDamageCompensationFactor = 0.3m,
+        SevereDamageCompensationFactor = 0.7m,
+        LostBookCompensationFactor = 1.5m,
         RestrictIfUnpaid = true,
         AllowReservation = true,
         PickupCapacityPerSlot = 5,
@@ -360,7 +361,7 @@ public class CirculationServiceTests
     {
         var incident = PendingLostIncident();
         _repo.Setup(x => x.GetSettingsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationSettings { FinePerDay = 5000, DamageFee = 10000, LostFee = 0 });
+            .ReturnsAsync(new CirculationSettings { FinePerDay = 5000, LightDamageCompensationFactor = 0.3m, SevereDamageCompensationFactor = 0.7m, LostBookCompensationFactor = 0 });
         _repo.Setup(x => x.GetTrackedIncidentAsync(incident.Id, It.IsAny<CancellationToken>())).ReturnsAsync(incident);
 
         var result = await _sut.ConfirmIncidentAsync(
@@ -369,7 +370,7 @@ public class CirculationServiceTests
             Guid.NewGuid());
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("lost_book_fee");
+        result.Error.Should().Contain("hệ số bồi thường mất sách");
         _repo.Verify(x => x.AddFineAsync(It.IsAny<Fine>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -380,7 +381,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.GetTrackedIncidentAsync(incident.Id, It.IsAny<CancellationToken>())).ReturnsAsync(incident);
         _repo.Setup(x => x.HasCompensationFineAsync(incident.BorrowRecordId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         _repo.Setup(x => x.GetIncidentDtoAsync(incident.Id, _settings.FinePerDay, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 200000 });
+            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 150000 });
 
         var result = await _sut.ConfirmIncidentAsync(
             incident.Id,
@@ -388,7 +389,7 @@ public class CirculationServiceTests
             Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(fine => fine.Amount == 200000), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(fine => fine.Amount == 150000), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -407,9 +408,9 @@ public class CirculationServiceTests
             {
                 Id = incident.Id,
                 Status = "CompensationPending",
-                CompensationAmount = 200000,
+                CompensationAmount = 150000,
                 OverdueAmount = 15000,
-                TotalAmount = 215000
+                TotalAmount = 165000
             });
 
         var result = await _sut.ConfirmIncidentAsync(incident.Id, new ConfirmIncidentRequest
@@ -420,11 +421,11 @@ public class CirculationServiceTests
         }, Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        result.Data!.TotalAmount.Should().Be(215000);
+        result.Data!.TotalAmount.Should().Be(165000);
         incident.Status.Should().Be(BookIncidentStatus.CompensationPending);
         incident.BookCopy.Condition.Should().Be(BookCondition.Lost);
         incident.BookCopy.IsAvailable.Should().BeFalse();
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 200000 && f.Reason.StartsWith("Bồi thường mất sách")), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 150000 && f.Reason.StartsWith("Bồi thường mất sách")), It.IsAny<CancellationToken>()), Times.Once);
         _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 15000 && f.Reason.StartsWith("Phạt quá hạn")), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -456,7 +457,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.AddFineAsync(It.IsAny<Fine>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _repo.Setup(x => x.AddNotificationAsync(It.IsAny<Notification>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _repo.Setup(x => x.GetIncidentDtoAsync(incident.Id, _settings.FinePerDay, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 10000 });
+            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 30000 });
 
         var result = await _sut.ConfirmIncidentAsync(incident.Id, new ConfirmIncidentRequest
         {
@@ -467,7 +468,7 @@ public class CirculationServiceTests
         result.IsSuccess.Should().BeTrue();
         incident.BookCopy.IsAvailable.Should().BeTrue();
         incident.BookCopy.Condition.Should().Be(BookCondition.LightDamaged);
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 10000 && f.Reason.StartsWith("Bồi thường hư hỏng")), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 30000 && f.Reason.StartsWith("Bồi thường hư hỏng")), It.IsAny<CancellationToken>()), Times.Once);
         _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Reason.StartsWith("Phạt quá hạn")), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -552,7 +553,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.FindReaderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
         _repo.Setup(x => x.CountActiveLoansAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
-        var slots = await _sut.GetPickupSlotsAsync(reader.Id);
+        var slots = (await _sut.GetPickupScheduleAsync(reader.Id)).Slots;
 
         slots.Should().NotBeEmpty();
         slots.Should().OnlyContain(s => s.RemainingCapacity == 1 && s.Capacity == 2);
@@ -565,7 +566,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.FindReaderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
         _repo.Setup(x => x.CountActiveLoansAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(2);
 
-        var slots = await _sut.GetPickupSlotsAsync(reader.Id);
+        var slots = (await _sut.GetPickupScheduleAsync(reader.Id)).Slots;
 
         slots.Should().BeEmpty();
     }
@@ -597,7 +598,7 @@ public class CirculationServiceTests
         result.IsSuccess.Should().BeTrue();
         loan.Status.Should().Be(BorrowStatus.Borrowed);
         loan.BorrowDate.Should().NotBeNull();
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 14, CirculationRules.IsMorning(loan.PickupAt!.Value)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 14, CirculationRules.IsMorning(loan.PickupAt!.Value, _settings), _settings));
         _repo.Verify(x => x.AddNotificationAsync(It.Is<Notification>(notification =>
             notification.Title == "Đã hoàn tất mượn sách"
             && notification.Message.Contains("SE123456")
@@ -629,7 +630,7 @@ public class CirculationServiceTests
         var result = await _sut.CompleteCheckoutAsync(loan.Id, Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 7, CirculationRules.IsMorning(loan.BorrowDate!.Value)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 7, CirculationRules.IsMorning(loan.BorrowDate!.Value, _settings), _settings));
     }
 
     [Fact]
@@ -801,7 +802,7 @@ public class CirculationServiceTests
 
         result.IsSuccess.Should().BeTrue();
         loan.DueDate.Should().BeAfter(originalDueDate);
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(originalDueDate, _settings.RenewalDays, CirculationRules.IsMorning(originalDueDate)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(originalDueDate, _settings.RenewalDays, CirculationRules.IsMorning(originalDueDate, _settings), _settings));
         loan.RenewalCount.Should().Be(1);
         loan.Status.Should().Be(BorrowStatus.Borrowed);
         loan.Notes.Should().Contain("Tự gia hạn lần 1");
@@ -913,6 +914,7 @@ public class CirculationServiceTests
     {
         var copy = ReadyCopy();
         copy.IsAvailable = false;
+        copy.Book.Price = 100000;
         return new BookIncident
         {
             Id = Guid.NewGuid(),

@@ -26,9 +26,9 @@ public class PolicyParameterRulesTests
     [Fact]
     public void Validate_RejectsOutOfRangeFee()
     {
-        PolicyParameterRules.ValidateOne("damage_fee", "0").Should().Contain("từ");
-        PolicyParameterRules.ValidateOne("lost_book_fee", "100000001").Should().Contain("từ");
-        PolicyParameterRules.ValidateOne("damage_fee", "10000").Should().BeNull();
+        PolicyParameterRules.ValidateOne("light_damage_compensation_factor", "0").Should().Contain("từ");
+        PolicyParameterRules.ValidateOne("lost_book_compensation_factor", "100.01").Should().Contain("từ");
+        PolicyParameterRules.ValidateOne("severe_damage_compensation_factor", "1.5").Should().BeNull();
     }
 
     [Fact]
@@ -45,19 +45,21 @@ public class PolicyParameterRulesTests
     {
         var error = PolicyParameterRules.Validate("FineFee", "Active", [
             new PolicyRuleParameterDto { Key = "overdue_fee_per_day", Value = "5000" },
-            new PolicyRuleParameterDto { Key = "damage_fee", Value = "20000" },
-            new PolicyRuleParameterDto { Key = "lost_book_fee", Value = "" }
+            new PolicyRuleParameterDto { Key = "light_damage_compensation_factor", Value = "0.3" },
+            new PolicyRuleParameterDto { Key = "severe_damage_compensation_factor", Value = "0.7" },
+            new PolicyRuleParameterDto { Key = "lost_book_compensation_factor", Value = "" }
         ]);
-        error.Should().Contain("lost_book_fee");
+        error.Should().Contain("mất/hư nặng");
     }
 
     [Fact]
-    public void Validate_ActiveFineFeeAcceptsLegacyFeeKeys()
+    public void Validate_ActiveFineFeeAcceptsThreeConfiguredCompensationFactors()
     {
         var error = PolicyParameterRules.Validate("FineFee", "Active", [
             new PolicyRuleParameterDto { Key = "overdue_fee_per_day", Value = "5000" },
-            new PolicyRuleParameterDto { Key = "damaged_book_fee", Value = "20000" },
-            new PolicyRuleParameterDto { Key = "lost_fee", Value = "15000" }
+            new PolicyRuleParameterDto { Key = "light_damage_compensation_factor", Value = "0.3" },
+            new PolicyRuleParameterDto { Key = "severe_damage_compensation_factor", Value = "0.7" },
+            new PolicyRuleParameterDto { Key = "lost_book_compensation_factor", Value = "1.5" }
         ]);
         error.Should().BeNull();
     }

@@ -59,8 +59,11 @@ public sealed partial class CopyLifecycleTests
         db.ChangeTracker.Clear();
 
         var settings = await new CirculationRepository(db).GetSettingsAsync(default);
-        Assert.Equal(20000, settings.DamageFee);
-        Assert.Equal(100000, settings.LostFee);
+        // This historical migration normalizes legacy fixed-fee keys. Runtime
+        // compensation now reads only the separately configurable factors.
+        Assert.Equal(0m, settings.LightDamageCompensationFactor);
+        Assert.Equal(0m, settings.SevereDamageCompensationFactor);
+        Assert.Equal(0m, settings.LostBookCompensationFactor);
         Assert.Equal(5000, settings.FinePerDay);
         foreach (var id in new[] { current.Id, empty.Id, legacy.Id })
         {
@@ -105,8 +108,9 @@ public sealed partial class CopyLifecycleTests
         }
         await using var unchanged = fixture.Context();
         var settings = await new CirculationRepository(unchanged).GetSettingsAsync(default);
-        Assert.Equal(10000, settings.DamageFee);
-        Assert.Equal(200000, settings.LostFee);
+        Assert.Equal(0m, settings.LightDamageCompensationFactor);
+        Assert.Equal(0m, settings.SevereDamageCompensationFactor);
+        Assert.Equal(0m, settings.LostBookCompensationFactor);
         Assert.DoesNotContain(CompensationMigration, await unchanged.Database.GetAppliedMigrationsAsync());
     }
 
@@ -128,8 +132,9 @@ public sealed partial class CopyLifecycleTests
         if (sqlFirst) await db.Database.ExecuteSqlRawAsync(sql);
         else await db.Database.MigrateAsync();
         var initial = await new CirculationRepository(db).GetSettingsAsync(default);
-        Assert.Equal(20000, initial.DamageFee);
-        Assert.Equal(100000, initial.LostFee);
+        Assert.Equal(0m, initial.LightDamageCompensationFactor);
+        Assert.Equal(0m, initial.SevereDamageCompensationFactor);
+        Assert.Equal(0m, initial.LostBookCompensationFactor);
 
         var parameters = await db.PolicyRuleParameters.ToListAsync();
         parameters.Single(item => item.ParamKey == "damage_fee").ParamValue = "35000";
@@ -143,8 +148,9 @@ public sealed partial class CopyLifecycleTests
         await restarted.Database.ExecuteSqlRawAsync(sql);
         await restarted.Database.MigrateAsync();
         var edited = await new CirculationRepository(restarted).GetSettingsAsync(default);
-        Assert.Equal(35000, edited.DamageFee);
-        Assert.Equal(175000, edited.LostFee);
+        Assert.Equal(0m, edited.LightDamageCompensationFactor);
+        Assert.Equal(0m, edited.SevereDamageCompensationFactor);
+        Assert.Equal(0m, edited.LostBookCompensationFactor);
         Assert.Single(await restarted.Database.GetAppliedMigrationsAsync(), item => item == CompensationMigration);
     }
 

@@ -103,6 +103,121 @@ export interface RagAskResult {
   sources: RagSource[];
 }
 
+export interface LibrarianBookSearchHistoryItem {
+  id: string;
+  createdAt: string;
+  readerName: string;
+  readerCode?: string | null;
+  question: string;
+  answer: string;
+  sources: RagSource[];
+}
+
+export interface LibrarianBookSearchHistoryPage {
+  items: LibrarianBookSearchHistoryItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface MarketBookSourceReference {
+  sourceName: string;
+  sourceUrl: string;
+  capturedAt: string | null;
+  importedAt: string;
+  readCount?: number | null;
+  viewCount?: number | null;
+  salesCount?: number | null;
+  averageRating?: number | null;
+  ratingCount?: number | null;
+  rank?: number | null;
+  price?: number | null;
+  evidenceSnippet?: string | null;
+}
+
+export interface MarketBookSuggestion {
+  title: string;
+  author?: string | null;
+  publisher?: string | null;
+  isbn?: string | null;
+  publishedYear?: number | null;
+  category: string;
+  coverImageUrl?: string | null;
+  referencePrice?: number | null;
+  readCount?: number | null;
+  viewCount?: number | null;
+  salesCount?: number | null;
+  averageRating?: number | null;
+  ratingCount?: number | null;
+  bestRank?: number | null;
+  sourceCount: number;
+  score: number;
+  confidence: number;
+  priority: string;
+  reason: string;
+  sources: MarketBookSourceReference[];
+}
+
+export interface MarketBookSourceStatus {
+  sourceName: string;
+  status: string;
+  resultCount: number;
+  bookCount: number;
+  lastCapturedAt: string | null;
+  lastImportedAt: string | null;
+  error?: string | null;
+  isAutomaticConnection: boolean;
+}
+
+export interface MarketBookAnalysisResult {
+  analysisId: string;
+  category: string;
+  analyzedAt: string;
+  importedRecordCount: number;
+  suggestedBookCount: number;
+  highlyRecommendedCount: number;
+  sourceCount: number;
+  scoringCriteria: Array<{ name: string; weight: number }>;
+  summary: string;
+  sources: MarketBookSourceStatus[];
+  webResults?: Array<{
+    title: string;
+    sourceName: string;
+    sourceUrl: string;
+    snippet?: string | null;
+    capturedAt?: string | null;
+  }>;
+  suggestions: MarketBookSuggestion[];
+}
+
+export interface MarketBookMarketRecord {
+  sourceName: string;
+  title: string;
+  author?: string | null;
+  publisher?: string | null;
+  isbn?: string | null;
+  publishedYear?: number | null;
+  category: string;
+  coverImageUrl?: string | null;
+  price?: number | null;
+  readCount?: number | null;
+  viewCount?: number | null;
+  salesCount?: number | null;
+  averageRating?: number | null;
+  ratingCount?: number | null;
+  rank?: number | null;
+  sourceUrl: string;
+  capturedAt?: string | null;
+}
+
+export interface MarketBookAnalysisHistoryItem {
+  analysisId: string;
+  category: string;
+  analyzedAt: string;
+  importedRecordCount: number;
+  suggestedBookCount: number;
+}
+
 export interface ReaderPolicyAnswerSource {
   code: string;
   name: string;
@@ -147,6 +262,8 @@ export interface AiBookSuggestion {
   reason?: string | null;
   availableCopies?: number;
   totalCopies?: number;
+  averageRating?: number;
+  reviewCount?: number;
   categories?: string[];
 }
 
@@ -269,8 +386,17 @@ export const runRagReindex = async (
   return job.result;
 };
 
-export const getAcquisitionSuggestions = (token: string, category?: string) =>
-  callApi<RagAskResult>(token, '/api/v1/ai/acquisition-suggestions', json({ category: category?.trim() || null }));
+export const getAcquisitionSuggestions = (
+  token: string,
+  category: string | null,
+  records: MarketBookMarketRecord[],
+) => callApi<MarketBookAnalysisResult>(token, '/api/v1/ai/acquisition-suggestions', json({ category, records }));
+
+export const collectAcquisitionSuggestions = (token: string, category: string, searchText?: string) =>
+  callApi<MarketBookAnalysisResult>(token, '/api/v1/ai/acquisition-suggestions/collect', json({ category, searchText }));
+
+export const getAcquisitionSuggestionHistory = (token: string, limit = 20) =>
+  callApi<MarketBookAnalysisHistoryItem[]>(token, `/api/v1/ai/acquisition-suggestions/history?limit=${limit}`, { method: 'GET' });
 
 export const getLibrarianWorkspace = (token: string, days = 30) =>
   callApi<AiLibrarianWorkspace>(token, `/api/v1/ai/librarian-workspace?days=${days}`, { method: 'GET' });
@@ -278,8 +404,17 @@ export const getLibrarianWorkspace = (token: string, days = 30) =>
 export const getPersonalizedRecommendations = (token: string) =>
   callApi<AiBookSuggestion[]>(token, '/api/v1/rag/recommendations', { method: 'GET' });
 
-export const askRag = (token: string, question: string, conversationContext?: string) =>
-  callApi<RagAskResult>(token, '/api/v1/rag/ask', json({ question, conversationContext }));
+export const askRag = (token: string, question: string, conversationContext?: string, topic?: string) =>
+  callApi<RagAskResult>(token, '/api/v1/rag/ask', json({ question, conversationContext, topic }));
+
+export const getLibrarianBookSearchHistory = (
+  token: string,
+  filters: { from?: string; to?: string; search?: string; page?: number; pageSize?: number },
+) => {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)); });
+  return callApi<LibrarianBookSearchHistoryPage>(token, `/api/v1/librarian/ai/book-search-history?${params}`, { method: 'GET' });
+};
 
 export const getReaderAiSuggestedQuestions = (token: string) =>
   callApi<string[]>(token, '/api/v1/rag/suggested-questions', { method: 'GET' });

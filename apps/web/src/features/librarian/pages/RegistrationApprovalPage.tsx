@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
   Calendar,
   Check,
   Clock,
@@ -25,6 +24,10 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { parseApiResponse } from '../../../lib/api';
+import TablePagination from '../../../components/ui/TablePagination';
+import { paginateItems } from '../../../lib/paginateItems';
+import { matchesSearchText } from '../../../lib/searchText';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import { API_BASE_URL } from '../../../config';
 import './RegistrationApprovalPage.css';
 
@@ -114,6 +117,8 @@ export const RegistrationApprovalPage: React.FC = () => {
   // Filters & Search
   const [filter, setFilter] = useState<'All' | 'Submitted' | 'Approved' | 'Rejected'>('All');
   const [search, setSearch] = useState('');
+  const [tablePage, setTablePage] = useState(1);
+  const tablePageSize = 10;
 
   // Modals & Action states
   const [showImportDialog, setShowImportDialog] = useState(false);
@@ -278,16 +283,18 @@ export const RegistrationApprovalPage: React.FC = () => {
       const normStatus = normalizeStatus(reg.status);
       if (filter !== 'All' && normStatus !== filter) return false;
       if (search.trim()) {
-        const q = search.toLowerCase();
+        const q = search;
         return (
-          reg.fullName?.toLowerCase().includes(q) ||
-          reg.email?.toLowerCase().includes(q) ||
-          reg.phone?.toLowerCase().includes(q)
+          matchesSearchText(reg.fullName, q) ||
+          matchesSearchText(reg.email, q) ||
+          matchesSearchText(reg.phone, q)
         );
       }
       return true;
     });
   }, [registrations, filter, search]);
+  const tablePageCount = Math.max(1, Math.ceil(filtered.length / tablePageSize));
+  const visibleRegistrations = useMemo(() => paginateItems(filtered, Math.min(tablePage, tablePageCount), tablePageSize), [filtered, tablePage, tablePageCount]);
 
   const selected = registrations.find((r) => r.id === selectedId);
   const markImageFailed = (url: string) => {
@@ -471,6 +478,7 @@ export const RegistrationApprovalPage: React.FC = () => {
                   <span>Không tìm thấy hồ sơ đăng ký nào phù hợp.</span>
                 </div>
               ) : (
+                <>
                 <table className="reg-table">
                   <thead>
                     <tr>
@@ -483,7 +491,7 @@ export const RegistrationApprovalPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((reg) => {
+                    {visibleRegistrations.map((reg) => {
                       const normStatus = normalizeStatus(reg.status);
                       const initials = reg.fullName
                         ? reg.fullName
@@ -532,6 +540,8 @@ export const RegistrationApprovalPage: React.FC = () => {
                     })}
                   </tbody>
                 </table>
+                <TablePagination page={Math.min(tablePage, tablePageCount)} pageSize={tablePageSize} totalItems={filtered.length} onPageChange={setTablePage} label="hồ sơ" />
+                </>
               )}
             </div>
           </section>
@@ -541,12 +551,7 @@ export const RegistrationApprovalPage: React.FC = () => {
       {/* ─── Mode: DETAIL VIEW (Inspect full candidate details) ─── */}
       {viewMode === 'detail' && selected && (
         <div className="reg-detail-view">
-          {/* Top navigation */}
-          <div className="reg-back-bar">
-            <button type="button" className="reg-back-button" onClick={backToList}>
-              <ArrowLeft size={16} /> Quay lại danh sách đơn
-            </button>
-          </div>
+          <LibrarianBackButton label="Quay lại danh sách đơn" onClick={backToList} />
 
           <article className="reg-detail-card">
             {/* Candidate Header Banner */}

@@ -40,7 +40,8 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
-  const redirect = searchParams.get('redirect');
+  const requestedRedirect = searchParams.get('redirect');
+  const redirect = requestedRedirect?.startsWith('/') && !requestedRedirect.startsWith('//') ? requestedRedirect : null;
 
   React.useEffect(() => {
     if (!supabase || !window.location.hash.includes('access_token')) return;

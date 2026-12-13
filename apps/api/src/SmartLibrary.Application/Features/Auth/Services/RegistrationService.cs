@@ -41,9 +41,9 @@ public class RegistrationService : IRegistrationService
 
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var lowerQuery = query.Trim().ToLower();
-            q = q.Where(r => r.User.FullName.ToLower().Contains(lowerQuery) ||
-                             r.User.Email.ToLower().Contains(lowerQuery) ||
+            var lowerQuery = query.Trim();
+            q = q.Where(r => r.User.FullName.ToLower().Contains(lowerQuery.ToLower()) ||
+                             r.User.Email.ToLower().Contains(lowerQuery.ToLower()) ||
                              (r.User.Phone != null && r.User.Phone.Contains(lowerQuery)));
         }
 

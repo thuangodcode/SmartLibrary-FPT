@@ -68,13 +68,24 @@ export function News({ token, colors }: Props) {
   return <View style={{ gap: 14 }}><Field colors={colors} value={query} onChangeText={setQuery} placeholder="Tìm tin tức, thông báo…" /><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{['Tất cả', 'Thông báo', 'Sách mới', 'Sự kiện', 'Tính năng mới', 'Hướng dẫn'].map(item => <Pressable key={item} onPress={() => setFilter(item)} style={[f.tag, { backgroundColor: filter === item ? colors.green : colors.surface, borderColor: colors.border }]}><Text style={{ color: filter === item ? colors.bg : colors.ink, fontSize: 13 }}>{item}</Text></Pressable>)}</ScrollView><State {...articles} colors={colors} retry={articles.reload} />{!articles.loading && !articles.error && !list.length ? <Copy colors={colors}>Chưa có tin phù hợp.</Copy> : null}{list.map(item => <Pressable key={item.id} onPress={() => setArticle(item)}><Panel colors={colors}>{item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={f.newsImage} /> : null}<Text style={[f.caption, { color: colors.green }]}>{item.isPinned ? 'Tin ghim · ' : ''}{item.category} · {fmt(item.createdAt)}</Text><Text style={[f.itemTitle, { color: colors.ink, fontSize: 17, marginTop: 6 }]}>{item.title}</Text><Copy colors={colors}>{item.summary}</Copy></Panel></Pressable>)}</View>;
 }
 
-type Policy = { code: string; name: string; description?: string; parameters?: { key: string; value: string; label?: string }[] };
+type Policy = { code: string; name: string; description?: string; policyType?: string; parameters?: { key: string; value: string; label?: string }[] };
 export function Policies({ token, colors }: Props) {
   const data = useRemote<Policy[]>('/api/v1/rag/reader-policies', token);
+  const getPolicyValue = (types: string[], keys: string[]) => data.data
+    ?.filter(policy => types.includes(policy.policyType || ''))
+    .flatMap(policy => policy.parameters || [])
+    .find(parameter => keys.includes(parameter.key))?.value ?? null;
+  const studentLimit = getPolicyValue(['BorrowLimit', 'QuotaInfo'], ['max_books_student', 'max_books']);
+  const lecturerLimit = getPolicyValue(['BorrowLimit', 'QuotaInfo'], ['max_books_lecturer', 'max_books']);
+  const renewalCount = getPolicyValue(['Renewal', 'RenewalInfo'], ['max_renewals']);
+  const renewalDays = getPolicyValue(['Renewal', 'RenewalInfo'], ['renewal_days', 'renewal_days_vi', 'renewal_days_foreign', 'renewal_days_en']);
+  const overdueFee = getPolicyValue(['FineFee'], ['overdue_fee_per_day']);
+  const damageFee = getPolicyValue(['FineFee'], ['damage_fee', 'damaged_book_fee']);
+  const lostFee = getPolicyValue(['FineFee'], ['lost_book_fee', 'lost_fee']);
   const faqs = [
-    ['Tôi được mượn tối đa bao nhiêu cuốn?', 'Số sách và thời hạn mượn theo chính sách hiện hành. Bạn xem hạn trả trên phiếu mượn sau khi thủ thư xác nhận.'],
-    ['Làm thế nào để gia hạn?', 'Vào mục Mượn trả và chọn Gia hạn trên phiếu đủ điều kiện. Số lần và thời hạn gia hạn theo chính sách thư viện.'],
-    ['Phí phạt quá hạn được tính ra sao?', 'Phí quá hạn, sách hỏng và sách mất được tính theo chính sách thư viện. Số tiền trên phiếu là số đã được hệ thống ghi nhận.'],
+    ['Tôi được mượn tối đa bao nhiêu cuốn?', studentLimit && lecturerLimit ? `Học sinh, sinh viên tối đa ${studentLimit} cuốn; cán bộ, giảng viên tối đa ${lecturerLimit} cuốn cùng lúc.` : studentLimit || lecturerLimit ? `Hạn mức đang áp dụng: ${studentLimit ? `học sinh, sinh viên ${studentLimit} cuốn` : ''}${studentLimit && lecturerLimit ? '; ' : ''}${lecturerLimit ? `cán bộ, giảng viên ${lecturerLimit} cuốn` : ''} cùng lúc.` : 'Chính sách hiện chưa ghi hạn mức bằng con số. Xem mục Hạn mức mượn phía trên hoặc hỏi Thủ thư.' ],
+    ['Làm thế nào để gia hạn?', renewalCount || renewalDays ? `Vào mục Mượn trả và chọn Gia hạn trên phiếu đủ điều kiện. Chính sách hiện tại cho phép ${renewalCount ? `tối đa ${renewalCount} lần` : ''}${renewalCount && renewalDays ? ', ' : ''}${renewalDays ? `${renewalDays} ngày mỗi lần` : ''}.` : 'Vào mục Mượn trả và chọn Gia hạn trên phiếu đủ điều kiện. Số lượt và thời gian áp dụng được ghi trong mục Gia hạn phía trên.' ],
+    ['Phí phạt quá hạn được tính ra sao?', overdueFee || damageFee || lostFee ? `${overdueFee ? `Trả muộn: ${overdueFee} đồng/ngày. ` : ''}${damageFee ? `Hư hỏng nhẹ: ${damageFee} đồng/cuốn. ` : ''}${lostFee ? `Mất sách hoặc hư hỏng nặng: ${lostFee} đồng/cuốn.` : ''}` : 'Mức phí áp dụng được ghi trong mục Phí phạt phía trên; khoản đã phát sinh hiển thị thành tiền trên phiếu phạt.' ],
     ['AI gợi ý sách hoạt động thế nào?', 'Hệ thống sử dụng thông tin học tập, lịch sử mượn và nhu cầu đọc để gợi ý tài liệu phù hợp.'],
   ];
   return <View style={{ gap: 10 }}><Copy colors={colors}>Chính sách thư viện đang áp dụng cho bạn đọc.</Copy><State {...data} colors={colors} retry={data.reload} />{data.data?.length ? data.data.map(item => <Panel key={item.code} colors={colors}><Heading colors={colors}>{item.name}</Heading>{item.description ? <Copy colors={colors}>{item.description}</Copy> : null}{item.parameters?.map(parameter => <Text key={parameter.key} style={[f.copy, { color: colors.ink }]}>{parameter.label || parameter.key}: {parameter.value}</Text>)}</Panel>) : !data.loading && !data.error ? <Copy colors={colors}>Chưa có chính sách được công bố.</Copy> : null}<Text style={[f.heading, { color: colors.ink, marginTop: 12 }]}>Câu hỏi thường gặp</Text>{faqs.map(([question, answer]) => <Panel key={question} colors={colors}><Heading colors={colors}>{question}</Heading><Copy colors={colors}>{answer}</Copy></Panel>)}</View>;

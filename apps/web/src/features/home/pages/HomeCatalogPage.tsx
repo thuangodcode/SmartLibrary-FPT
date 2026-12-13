@@ -1,5 +1,6 @@
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, LibraryBig, Star, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, LibraryBig, Star, X } from "lucide-react";
 import { BookCard } from "../components/BookCard";
 import HomeFooter from "../components/HomeFooter";
 import HomeNavbar from "../components/HomeNavbar";
@@ -8,19 +9,80 @@ import { toBookCardData } from "../utils/toBookCardData";
 import "./HomePage.css";
 import "./HomeCatalogPage.css";
 
+interface SortOption {
+  value: string;
+  label: string;
+}
+
+const SortDropdown: React.FC<{
+  label: string;
+  value: string;
+  options: SortOption[];
+  onChange: (value: string) => void;
+}> = ({ label, value, options, onChange }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const selectedLabel = options.find((option) => option.value === value)?.label ?? options[0]?.label;
+
+  useEffect(() => {
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setIsOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
+
+  return (
+    <div className={`catalog-sort-dropdown${isOpen ? " is-open" : ""}`} ref={rootRef}>
+      <button type="button" className="catalog-sort-dropdown__trigger" aria-haspopup="listbox" aria-expanded={isOpen} onClick={() => setIsOpen((open) => !open)}>
+        <span>{label}</span><strong>{selectedLabel}</strong><ChevronDown aria-hidden="true" />
+      </button>
+      <div className="catalog-sort-dropdown__menu" role="listbox" aria-label={label}>
+        {options.map((option) => (
+          <button type="button" role="option" aria-selected={option.value === value} key={option.value} onClick={() => { onChange(option.value); setIsOpen(false); }}>
+            {option.label}{option.value === value && <Check aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const borrowSortOptions = [
+  { value: "", label: "Mặc định" },
+  { value: "borrows-asc", label: "Ít đến nhiều" },
+  { value: "borrows-desc", label: "Nhiều đến ít" },
+];
+
+const reviewSortOptions = [
+  { value: "", label: "Mặc định" },
+  { value: "reviews-asc", label: "Ít đến nhiều" },
+  { value: "reviews-desc", label: "Nhiều đến ít" },
+];
+
 const HomeCatalogPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const activeCategory = searchParams.get("category") ?? "";
   const search = searchParams.get("q") ?? "";
   const isRecommendations = searchParams.get("view") === "recommended";
-  const sortByReviewCount = searchParams.get("sort")?.startsWith("reviews") ?? false;
-  const reviewCountAscending = searchParams.get("sort") === "reviews-asc";
+  const sort = searchParams.get("sort") ?? "";
+  const sortByReviewCount = sort.startsWith("reviews-");
+  const reviewCountAscending = sort === "reviews-asc";
+  const sortByBorrowCount = sort.startsWith("borrows-");
+  const borrowCountAscending = sort === "borrows-asc";
   const requestedPage = Number(searchParams.get("page") ?? 1);
   const page =
     Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const categoriesQuery = useHomeCategories();
-  const booksQuery = useHomeBooks(activeCategory, search, page, !isRecommendations, sortByReviewCount, reviewCountAscending);
+  const booksQuery = useHomeBooks(activeCategory, search, page, !isRecommendations, sortByReviewCount, reviewCountAscending, 20, sortByBorrowCount, borrowCountAscending);
   const allBooksQuery = useHomeBooks("", "", 1, !isRecommendations);
   const highlightsQuery = useHomeBookHighlights(isRecommendations);
   const categories = categoriesQuery.data ?? [];
@@ -47,16 +109,10 @@ const HomeCatalogPage = () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const toggleReviewSort = () => {
+  const selectSort = (value: string) => {
     const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("sort", !sortByReviewCount ? "reviews-desc" : reviewCountAscending ? "reviews-desc" : "reviews-asc");
-    nextParams.delete("page");
-    setSearchParams(nextParams);
-  };
-
-  const clearReviewSort = () => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("sort");
+    if (value) nextParams.set("sort", value);
+    else nextParams.delete("sort");
     nextParams.delete("page");
     setSearchParams(nextParams);
   };
@@ -186,20 +242,18 @@ const HomeCatalogPage = () => {
               </div>
             </div>
 
-            <div className="catalog-sort-toolbar" aria-label="Sắp xếp sách">
+            <div className="catalog-sort-toolbar" aria-label="Lọc và sắp xếp sách">
               <span><Star aria-hidden="true" /> Sắp xếp theo</span>
-              <button type="button" className={`catalog-sort-button${sortByReviewCount ? " is-active" : ""}`} aria-pressed={sortByReviewCount} onClick={toggleReviewSort}>
-                {sortByReviewCount && (reviewCountAscending ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />)}
-                Lượt đánh giá {sortByReviewCount ? (reviewCountAscending ? "· ít trước" : "· nhiều trước") : ""}
-              </button>
-              {sortByReviewCount && <button type="button" className="catalog-sort-reset" onClick={clearReviewSort}>Mặc định</button>}
+              <SortDropdown label="Lượt mượn" value={sortByBorrowCount ? sort : ""} options={borrowSortOptions} onChange={selectSort} />
+              <SortDropdown label="Lượt đánh giá" value={sortByReviewCount ? sort : ""} options={reviewSortOptions} onChange={selectSort} />
             </div>
 
-            {(activeCategory || search || sortByReviewCount) && (
+            {(activeCategory || search || sortByReviewCount || sortByBorrowCount) && (
               <div className="catalog-active-filters">
                 {categoryName && <span>{categoryName}</span>}
                 {search && <span>Từ khóa: {search}</span>}
                 {sortByReviewCount && <span>{reviewCountAscending ? "Ít lượt đánh giá trước" : "Nhiều lượt đánh giá trước"}</span>}
+                {sortByBorrowCount && <span>{borrowCountAscending ? "Ít lượt mượn trước" : "Nhiều lượt mượn trước"}</span>}
                 <button type="button" onClick={clearFilters}>
                   <X aria-hidden="true" /> Xóa bộ lọc
                 </button>
