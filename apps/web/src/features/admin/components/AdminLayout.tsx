@@ -16,6 +16,7 @@ import {
   BookOpenCheck,
   Boxes,
   ShieldCheck,
+  ShoppingCart,
   UsersRound,
   X,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ const navigation = [
 const reportNavigation = [
   { label: 'Hoạt động thư viện', to: '/admin/reports/activity', icon: BookOpenCheck },
   { label: 'Tài chính', to: '/admin/reports/finance', icon: CircleDollarSign },
+  { label: 'Chi phí & Nhập sách', to: '/admin/acquisitions', icon: ShoppingCart },
   { label: 'Kho sách', to: '/admin/collection', icon: Boxes },
   { label: 'Theo dõi giao việc', to: '/admin/reports/assignments', icon: ClipboardList },
   { label: 'Thư viện báo cáo', to: '/admin/reports/library', icon: FileText },
@@ -71,7 +73,11 @@ export const AdminLayout: React.FC = () => {
 
   const isItemActive = (to: string, end?: boolean) => {
     if (to === '/admin/reports') {
-      return location.pathname === '/admin/reports' || location.pathname.startsWith('/admin/reports/');
+      return (
+        location.pathname === '/admin/reports'
+        || location.pathname.startsWith('/admin/reports/')
+        || location.pathname.startsWith('/admin/acquisitions')
+      );
     }
     return end ? location.pathname === to : location.pathname.startsWith(to);
   };
