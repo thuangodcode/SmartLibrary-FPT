@@ -1179,202 +1179,237 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormOpen(false)}><X size={16} /></button>
             </div>
 
-            <div className="acq-form-grid">
-              <label className="acq-field">
-                <span>Tiêu đề đợt nhập *</span>
-                <input value={formTitle} onChange={(e) => setFormTitle(e.target.value)} placeholder="VD: Bổ sung giáo trình CNTT HK1 2026" />
-              </label>
-              <label className="acq-field">
-                <span>Loại nhập sách</span>
-                <select value={formType} disabled={Boolean(editingId)} onChange={(e) => setFormType(e.target.value as 'Purchase' | 'Donation')}>
-                  <option value="Purchase">Mua sách (cần Admin duyệt)</option>
-                  <option value="Donation">Sách được tặng / biếu</option>
-                </select>
-              </label>
-              <label className="acq-field">
-                <span>Mức độ ưu tiên</span>
-                <select value={formPriority} onChange={(e) => setFormPriority(e.target.value)}>
-                  <option value="Normal">Bình thường</option>
-                  <option value="High">Cao</option>
-                  <option value="Urgent">Khẩn cấp</option>
-                </select>
-              </label>
+            <div className="acq-form-section">
+              <div className="acq-form-section-title">1. Thông tin chung</div>
+              <div className="acq-form-grid acq-form-grid--title">
+                <label className="acq-field">
+                  <span>Tiêu đề đợt nhập *</span>
+                  <input value={formTitle} onChange={(e) => setFormTitle(e.target.value)} placeholder="VD: Bổ sung giáo trình CNTT HK1 2026" />
+                </label>
+                <label className="acq-field">
+                  <span>Loại nhập sách</span>
+                  <select value={formType} disabled={Boolean(editingId)} onChange={(e) => setFormType(e.target.value as 'Purchase' | 'Donation')}>
+                    <option value="Purchase">Mua sách (cần Admin duyệt)</option>
+                    <option value="Donation">Sách được tặng / biếu</option>
+                  </select>
+                </label>
+                <label className="acq-field">
+                  <span>Mức độ ưu tiên</span>
+                  <select value={formPriority} onChange={(e) => setFormPriority(e.target.value)}>
+                    <option value="Normal">Bình thường</option>
+                    <option value="High">Cao</option>
+                    <option value="Urgent">Khẩn cấp</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             {formType === 'Donation' ? (
-              <div className="acq-form-grid">
-                <label className="acq-field">
-                  <span>Người / Đơn vị tặng *</span>
-                  <input value={formDonorName} onChange={(e) => setFormDonorName(e.target.value)} placeholder="VD: Cựu sinh viên K15 / NXB Giáo dục" />
-                </label>
-                <label className="acq-field">
-                  <span>Lý do / Ghi chú tiếp nhận *</span>
-                  <input value={formReason} onChange={(e) => setFormReason(e.target.value)} placeholder="VD: Tài trợ sách chuyên ngành cho thư viện" />
-                </label>
+              <div className="acq-form-section">
+                <div className="acq-form-section-title">2. Nguồn gốc sách tặng / biếu</div>
+                <div className="acq-form-grid">
+                  <label className="acq-field">
+                    <span>Người / Đơn vị tặng *</span>
+                    <input value={formDonorName} onChange={(e) => setFormDonorName(e.target.value)} placeholder="VD: Cựu sinh viên K15 / NXB Giáo dục" />
+                  </label>
+                  <label className="acq-field">
+                    <span>Lý do / Ghi chú tiếp nhận *</span>
+                    <input value={formReason} onChange={(e) => setFormReason(e.target.value)} placeholder="VD: Tài trợ sách chuyên ngành cho thư viện" />
+                  </label>
+                </div>
               </div>
             ) : (
               <>
-                <div className="acq-form-grid">
-                  <label className="acq-field">
-                    <span>Nguồn sách</span>
-                    <select value={formSource} onChange={(e) => setFormSource(e.target.value as 'Domestic' | 'Foreign')}>
-                      <option value="Domestic">Trong nước</option>
-                      <option value="Foreign">Nước ngoài</option>
-                    </select>
-                  </label>
-                  <label className="acq-field">
-                    <span>Hình thức mua hàng</span>
-                    <select value={formChannel} onChange={(e) => setFormChannel(e.target.value as typeof formChannel)}>
-                      <option value="DirectSupplier">Nhà cung cấp trực tiếp</option>
-                      <option value="EcommerceWebsite">Website TMĐT (Amazon, AbeBooks...)</option>
-                      <option value="PublisherWebsite">Website nhà sách / NXB (Blackwell's...)</option>
-                      <option value="Intermediary">Đơn vị trung gian nhập khẩu</option>
-                    </select>
-                  </label>
-                  <label className="acq-field">
-                    <span>Nhà cung cấp / Nhà bán hàng *</span>
-                    <input value={formSupplierName} onChange={(e) => setFormSupplierName(e.target.value)} placeholder="VD: Fahasa / Amazon / Blackwell's" />
-                  </label>
-                  <label className="acq-field">
-                    <span>Quốc gia người bán</span>
-                    <input value={formSellerCountry} onChange={(e) => setFormSellerCountry(e.target.value)} placeholder="VD: Việt Nam / Mỹ / Anh" />
-                  </label>
-                </div>
-
-                {(formSource === 'Foreign' || formChannel === 'EcommerceWebsite' || formChannel === 'PublisherWebsite') && (
+                <div className="acq-form-section">
+                  <div className="acq-form-section-title">2. Nguồn sách &amp; Nhà cung cấp</div>
                   <div className="acq-form-grid">
                     <label className="acq-field">
-                      <span>Tên Website / Nền tảng</span>
-                      <input value={formWebsiteName} onChange={(e) => setFormWebsiteName(e.target.value)} placeholder="VD: Amazon.com / Blackwells.co.uk" />
+                      <span>Nguồn sách</span>
+                      <select value={formSource} onChange={(e) => setFormSource(e.target.value as 'Domestic' | 'Foreign')}>
+                        <option value="Domestic">Trong nước</option>
+                        <option value="Foreign">Nước ngoài</option>
+                      </select>
                     </label>
                     <label className="acq-field">
-                      <span>Đường dẫn sản phẩm / đơn hàng</span>
-                      <input value={formProductUrl} onChange={(e) => setFormProductUrl(e.target.value)} placeholder="https://..." />
+                      <span>Hình thức mua hàng</span>
+                      <select value={formChannel} onChange={(e) => setFormChannel(e.target.value as typeof formChannel)}>
+                        <option value="DirectSupplier">Nhà cung cấp trực tiếp</option>
+                        <option value="EcommerceWebsite">Website TMĐT (Amazon, AbeBooks...)</option>
+                        <option value="PublisherWebsite">Website nhà sách / NXB (Blackwell's...)</option>
+                        <option value="Intermediary">Đơn vị trung gian nhập khẩu</option>
+                      </select>
                     </label>
                     <label className="acq-field">
-                      <span>Mã đơn hàng (nếu có)</span>
-                      <input value={formOrderCode} onChange={(e) => setFormOrderCode(e.target.value)} placeholder="VD: AMZ-2026-9912" />
+                      <span>Nhà cung cấp / Nhà bán hàng *</span>
+                      <input value={formSupplierName} onChange={(e) => setFormSupplierName(e.target.value)} placeholder="VD: Fahasa / Amazon / Blackwell's" />
+                    </label>
+                    <label className="acq-field">
+                      <span>Quốc gia người bán</span>
+                      <input value={formSellerCountry} onChange={(e) => setFormSellerCountry(e.target.value)} placeholder="VD: Việt Nam / Mỹ / Anh" />
                     </label>
                   </div>
-                )}
 
-                <div className="acq-form-grid">
-                  <label className="acq-field">
-                    <span>Loại tiền thanh toán</span>
-                    <select value={formCurrency} onChange={(e) => { setFormCurrency(e.target.value); if (e.target.value === 'VND') setFormExchangeRate(1); }}>
-                      <option value="VND">VNĐ</option>
-                      <option value="USD">USD</option>
-                      <option value="EUR">EUR</option>
-                      <option value="GBP">GBP</option>
-                    </select>
-                  </label>
-                  {formCurrency !== 'VND' && (
-                    <label className="acq-field">
-                      <span>Tỷ giá quy đổi sang VNĐ</span>
-                      <input type="number" min={1} value={formExchangeRate} onChange={(e) => setFormExchangeRate(Number(e.target.value))} />
-                    </label>
+                  {(formSource === 'Foreign' || formChannel === 'EcommerceWebsite' || formChannel === 'PublisherWebsite') && (
+                    <div className="acq-form-grid">
+                      <label className="acq-field">
+                        <span>Tên Website / Nền tảng</span>
+                        <input value={formWebsiteName} onChange={(e) => setFormWebsiteName(e.target.value)} placeholder="VD: Amazon.com / Blackwells.co.uk" />
+                      </label>
+                      <label className="acq-field">
+                        <span>Mã đơn hàng (nếu có)</span>
+                        <input value={formOrderCode} onChange={(e) => setFormOrderCode(e.target.value)} placeholder="VD: AMZ-2026-9912" />
+                      </label>
+                      <label className="acq-field acq-col-span-2">
+                        <span>Đường dẫn sản phẩm / đơn hàng</span>
+                        <input value={formProductUrl} onChange={(e) => setFormProductUrl(e.target.value)} placeholder="https://..." />
+                      </label>
+                    </div>
                   )}
-                  <label className="acq-field">
-                    <span>Phí vận chuyển ({formCurrency})</span>
-                    <input type="number" min={0} value={formShippingFee} onChange={(e) => setFormShippingFee(Number(e.target.value))} />
-                  </label>
-                  <label className="acq-field">
-                    <span>Thuế / phí nhập khẩu ({formCurrency})</span>
-                    <input type="number" min={0} value={formTaxFee} onChange={(e) => setFormTaxFee(Number(e.target.value))} />
-                  </label>
                 </div>
 
-                <div className="acq-form-grid">
-                  <label className="acq-field">
-                    <span>Lý do đề xuất nhập sách</span>
-                    <input value={formReason} onChange={(e) => setFormReason(e.target.value)} placeholder="VD: Kỳ trước 50 lượt mượn, đề xuất nhập dự phòng 65 cuốn" />
-                  </label>
-                  <label className="acq-field">
-                    <span>Đính kèm báo giá (ảnh / PDF)</span>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <label className="acq-btn acq-btn-secondary" style={{ cursor: 'pointer' }}>
-                        <Upload size={14} /> Chọn tệp
-                        <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUploadFile(f, setFormQuoteUrl); }} />
+                <div className="acq-form-section">
+                  <div className="acq-form-section-title">3. Chi phí dự kiến &amp; Báo giá</div>
+                  <div className={`acq-form-grid ${formCurrency !== 'VND' ? 'acq-form-grid--4' : 'acq-form-grid--3'}`}>
+                    <label className="acq-field">
+                      <span>Loại tiền thanh toán</span>
+                      <select value={formCurrency} onChange={(e) => { setFormCurrency(e.target.value); if (e.target.value === 'VND') setFormExchangeRate(1); }}>
+                        <option value="VND">VNĐ</option>
+                        <option value="USD">USD</option>
+                        <option value="EUR">EUR</option>
+                        <option value="GBP">GBP</option>
+                      </select>
+                    </label>
+                    {formCurrency !== 'VND' && (
+                      <label className="acq-field">
+                        <span>Tỷ giá sang VNĐ</span>
+                        <input type="number" min={1} value={formExchangeRate} onChange={(e) => setFormExchangeRate(Number(e.target.value))} />
                       </label>
-                      {formQuoteUrl && <a href={formQuoteUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>Đã đính kèm ↗</a>}
+                    )}
+                    <label className="acq-field">
+                      <span>Phí vận chuyển ({formCurrency})</span>
+                      <input type="number" min={0} value={formShippingFee} onChange={(e) => setFormShippingFee(Number(e.target.value))} />
+                    </label>
+                    <label className="acq-field">
+                      <span>Thuế / phí nhập khẩu ({formCurrency})</span>
+                      <input type="number" min={0} value={formTaxFee} onChange={(e) => setFormTaxFee(Number(e.target.value))} />
+                    </label>
+                  </div>
+
+                  <div className="acq-form-grid acq-form-grid--reason">
+                    <label className="acq-field">
+                      <span>Lý do đề xuất nhập sách</span>
+                      <input value={formReason} onChange={(e) => setFormReason(e.target.value)} placeholder="VD: Kỳ trước 50 lượt mượn, đề xuất nhập dự phòng 65 cuốn" />
+                    </label>
+                    <div className="acq-field">
+                      <span>Đính kèm báo giá (ảnh / PDF)</span>
+                      <div className="acq-upload-box">
+                        <label className="acq-btn acq-btn-secondary acq-upload-btn">
+                          <Upload size={14} /> {formQuoteUrl ? 'Đổi tệp báo giá' : 'Tải tệp báo giá'}
+                          <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUploadFile(f, setFormQuoteUrl); }} />
+                        </label>
+                        {formQuoteUrl && (
+                          <a href={formQuoteUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12, whiteSpace: 'nowrap', fontWeight: 600 }}>
+                            Xem ↗
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  </label>
+                  </div>
                 </div>
               </>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 14 }}>Danh sách đầu sách ({formItems.length})</strong>
-              <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormItems((prev) => [...prev, emptyDraftItem()])}>
-                <Plus size={14} /> Thêm đầu sách
-              </button>
+            <div className="acq-form-section">
+              <div className="acq-form-section-title">
+                <span>{formType === 'Donation' ? '3' : '4'}. Danh sách đầu sách ({formItems.length})</span>
+                <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormItems((prev) => [...prev, emptyDraftItem()])}>
+                  <Plus size={14} /> Thêm đầu sách
+                </button>
+              </div>
+
+              {formItems.map((it, idx) => {
+                const lineTotalVnd = Math.round((Number(it.proposedQuantity) || 0) * (Number(it.unitPrice) || 0) * (formCurrency === 'VND' ? 1 : (Number(formExchangeRate) || 1)));
+                return (
+                  <div className="acq-item-card" key={idx}>
+                    <div className="acq-item-card-head">
+                      <strong style={{ fontSize: 13, color: '#0f172a' }}>Đầu sách #{idx + 1}</strong>
+                      {formItems.length > 1 && (
+                        <button type="button" className="acq-btn acq-btn-danger" onClick={() => setFormItems((prev) => prev.filter((_, i) => i !== idx))}>
+                          <Trash2 size={13} /> Xóa
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="acq-form-grid">
+                      <label className="acq-field">
+                        <span>Sách có sẵn trong kho (tùy chọn)</span>
+                        <select
+                          value={it.bookId}
+                          onChange={(e) => {
+                            const chosen = books.find((b) => b.id === e.target.value);
+                            setFormItems((prev) => prev.map((row, i) => i === idx ? {
+                              ...row,
+                              bookId: e.target.value,
+                              bookTitle: chosen ? chosen.title : row.bookTitle,
+                              isbn: chosen?.isbn || row.isbn,
+                            } : row));
+                          }}
+                        >
+                          <option value="">— Tạo đầu sách mới —</option>
+                          {books.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.title}</option>)}
+                        </select>
+                      </label>
+                      <label className="acq-field">
+                        <span>Tên sách *</span>
+                        <input value={it.bookTitle} placeholder="Nhập tên sách..." onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, bookTitle: e.target.value } : r))} />
+                      </label>
+                    </div>
+
+                    <div className="acq-form-grid acq-form-grid--3">
+                      <label className="acq-field">
+                        <span>Danh mục</span>
+                        <select value={it.categoryId} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, categoryId: e.target.value } : r))}>
+                          <option value="">Chọn danh mục...</option>
+                          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                      </label>
+                      <label className="acq-field">
+                        <span>Tác giả</span>
+                        <input value={it.author} placeholder="VD: Robert C. Martin" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, author: e.target.value } : r))} />
+                      </label>
+                      <label className="acq-field">
+                        <span>ISBN</span>
+                        <input value={it.isbn} placeholder="VD: 978-0134494166" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, isbn: e.target.value } : r))} />
+                      </label>
+                    </div>
+
+                    <div className={`acq-form-grid ${formType === 'Purchase' ? 'acq-form-grid--3' : ''}`}>
+                      <label className="acq-field">
+                        <span>{formType === 'Donation' ? 'Số lượng tiếp nhận *' : 'Số lượng đề xuất *'}</span>
+                        <input type="number" min={1} max={500} value={it.proposedQuantity} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, proposedQuantity: Number(e.target.value) } : r))} />
+                      </label>
+                      {formType === 'Purchase' && (
+                        <>
+                          <label className="acq-field">
+                            <span>Đơn giá dự kiến ({formCurrency})</span>
+                            <input type="number" min={0} value={it.unitPrice} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))} />
+                          </label>
+                          <div className="acq-field">
+                            <span>Thành tiền dự kiến (VNĐ)</span>
+                            <div className="acq-field-static">{formatMoney(lineTotalVnd)}</div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
-            {formItems.map((it, idx) => (
-              <div className="acq-item-card" key={idx}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: 13 }}>Đầu sách #{idx + 1}</strong>
-                  {formItems.length > 1 && (
-                    <button type="button" className="acq-btn acq-btn-danger" onClick={() => setFormItems((prev) => prev.filter((_, i) => i !== idx))}>
-                      <Trash2 size={13} /> Xóa
-                    </button>
-                  )}
-                </div>
-                <div className="acq-form-grid">
-                  <label className="acq-field">
-                    <span>Chọn sách đã có trong kho (tùy chọn)</span>
-                    <select
-                      value={it.bookId}
-                      onChange={(e) => {
-                        const chosen = books.find((b) => b.id === e.target.value);
-                        setFormItems((prev) => prev.map((row, i) => i === idx ? {
-                          ...row,
-                          bookId: e.target.value,
-                          bookTitle: chosen ? chosen.title : row.bookTitle,
-                          isbn: chosen?.isbn || row.isbn,
-                        } : row));
-                      }}
-                    >
-                      <option value="">— Đầu sách mới —</option>
-                      {books.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.title}</option>)}
-                    </select>
-                  </label>
-                  <label className="acq-field">
-                    <span>Tên sách *</span>
-                    <input value={it.bookTitle} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, bookTitle: e.target.value } : r))} />
-                  </label>
-                  <label className="acq-field">
-                    <span>Danh mục</span>
-                    <select value={it.categoryId} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, categoryId: e.target.value } : r))}>
-                      <option value="">Chọn danh mục...</option>
-                      {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </select>
-                  </label>
-                  <label className="acq-field">
-                    <span>Tác giả</span>
-                    <input value={it.author} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, author: e.target.value } : r))} />
-                  </label>
-                  <label className="acq-field">
-                    <span>ISBN</span>
-                    <input value={it.isbn} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, isbn: e.target.value } : r))} />
-                  </label>
-                  <label className="acq-field">
-                    <span>Số lượng đề xuất *</span>
-                    <input type="number" min={1} max={500} value={it.proposedQuantity} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, proposedQuantity: Number(e.target.value) } : r))} />
-                  </label>
-                  {formType === 'Purchase' && (
-                    <label className="acq-field">
-                      <span>Đơn giá dự kiến ({formCurrency})</span>
-                      <input type="number" min={0} value={it.unitPrice} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))} />
-                    </label>
-                  )}
-                </div>
-              </div>
-            ))}
-
             {formType === 'Purchase' && (
-              <div style={{ textAlign: 'right', fontSize: 15, fontWeight: 700 }}>
-                Tổng chi phí dự kiến (quy đổi VNĐ): <span style={{ color: '#ea580c' }}>{formatMoney(estimatedFormTotal)}</span>
+              <div className="acq-total-bar">
+                <span>Tổng chi phí dự kiến (đã gồm phí ship &amp; thuế, quy đổi VNĐ)</span>
+                <span style={{ fontSize: 17, color: '#ea580c' }}>{formatMoney(estimatedFormTotal)}</span>
               </div>
             )}
 
