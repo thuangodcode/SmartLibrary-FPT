@@ -59,6 +59,12 @@ public class AppDbContext : DbContext
     public DbSet<SupportChatMessage> SupportChatMessages => Set<SupportChatMessage>();
     public DbSet<NewsArticle> NewsArticles => Set<NewsArticle>();
     public DbSet<NewsComment> NewsComments => Set<NewsComment>();
+    public DbSet<AcquisitionRequest> AcquisitionRequests => Set<AcquisitionRequest>();
+    public DbSet<AcquisitionRequestItem> AcquisitionRequestItems => Set<AcquisitionRequestItem>();
+    public DbSet<AcquisitionReceipt> AcquisitionReceipts => Set<AcquisitionReceipt>();
+    public DbSet<AcquisitionReceiptItem> AcquisitionReceiptItems => Set<AcquisitionReceiptItem>();
+    public DbSet<AcquisitionPayment> AcquisitionPayments => Set<AcquisitionPayment>();
+    public DbSet<AcquisitionHistory> AcquisitionHistories => Set<AcquisitionHistory>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
