@@ -1,0 +1,39 @@
+.librarian-page-back-row {
+  display: flex;
+  justify-content: flex-start;
+  width: fit-content;
+}
+
+.librarian-page-back-button {
+  display: inline-flex;
+  width: fit-content;
+  min-height: 36px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #f0a174;
+  border-radius: 9px;
+  background: #fff8f3;
+  padding: 0 12px;
+  color: #b54708;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.librarian-page-back-button:hover {
+  border-color: #e9621b;
+  background: #fff0e5;
+  color: #9a3412;
+}
+
+.librarian-page-back-button:focus-visible {
+  outline: 3px solid rgb(233 98 27 / 20%);
+  outline-offset: 2px;
+}
