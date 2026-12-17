@@ -10,6 +10,7 @@ public sealed class AcquisitionRequestConfiguration : IEntityTypeConfiguration<A
     {
         builder.ToTable("acquisition_requests");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.Code).HasMaxLength(40).IsRequired();
         builder.Property(x => x.Title).HasMaxLength(300).IsRequired();
         builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(30);
@@ -42,6 +43,7 @@ public sealed class AcquisitionRequestItemConfiguration : IEntityTypeConfigurati
     {
         builder.ToTable("acquisition_request_items");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.BookTitle).HasMaxLength(400).IsRequired();
         builder.Property(x => x.Author).HasMaxLength(300);
         builder.Property(x => x.Isbn).HasMaxLength(64);
@@ -59,6 +61,7 @@ public sealed class AcquisitionReceiptConfiguration : IEntityTypeConfiguration<A
     {
         builder.ToTable("acquisition_receipts");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.DeliveryNoteCode).HasMaxLength(120);
         builder.Property(x => x.Notes).HasMaxLength(2000);
         builder.Property(x => x.ProofUrl).HasMaxLength(1000);
@@ -72,6 +75,7 @@ public sealed class AcquisitionReceiptItemConfiguration : IEntityTypeConfigurati
     {
         builder.ToTable("acquisition_receipt_items");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.Notes).HasMaxLength(1000);
         builder.HasOne(x => x.AcquisitionRequestItem).WithMany().HasForeignKey(x => x.AcquisitionRequestItemId).OnDelete(DeleteBehavior.Cascade);
     }
@@ -83,6 +87,7 @@ public sealed class AcquisitionPaymentConfiguration : IEntityTypeConfiguration<A
     {
         builder.ToTable("acquisition_payments");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.PaymentType).HasConversion<string>().HasMaxLength(30);
         builder.Property(x => x.Currency).HasMaxLength(16);
         builder.Property(x => x.PaymentMethod).HasMaxLength(100);
@@ -98,6 +103,7 @@ public sealed class AcquisitionHistoryConfiguration : IEntityTypeConfiguration<A
     {
         builder.ToTable("acquisition_histories");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.ActorName).HasMaxLength(200);
         builder.Property(x => x.Action).HasMaxLength(120).IsRequired();
         builder.Property(x => x.FromStatus).HasMaxLength(40);

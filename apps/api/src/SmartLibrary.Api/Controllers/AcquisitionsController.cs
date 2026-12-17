@@ -534,10 +534,11 @@ public sealed class AcquisitionsController : ControllerBase
 
         _db.AcquisitionRequestItems.RemoveRange(req.Items);
         req.Items.Clear();
+        var newItems = new List<AcquisitionRequestItem>();
         foreach (var itemDto in dto.Items)
         {
             var unitVnd = Math.Round(Math.Max(0, itemDto.UnitPrice) * rate, 0);
-            req.Items.Add(new AcquisitionRequestItem
+            var newItem = new AcquisitionRequestItem
             {
                 Id = Guid.NewGuid(),
                 AcquisitionRequestId = req.Id,
@@ -557,14 +558,16 @@ public sealed class AcquisitionsController : ControllerBase
                 UnitPrice = Math.Max(0, itemDto.UnitPrice),
                 UnitPriceVnd = unitVnd,
                 Notes = itemDto.Notes?.Trim()
-            });
+            };
+            newItems.Add(newItem);
+            _db.AcquisitionRequestItems.Add(newItem);
         }
 
-        req.EstimatedTotalVnd = CalculateTotalVnd(req.Items.Sum(i => i.ProposedQuantity * i.UnitPriceVnd), req.ShippingFee, req.TaxFee, rate);
+        req.EstimatedTotalVnd = CalculateTotalVnd(newItems.Sum(i => i.ProposedQuantity * i.UnitPriceVnd), req.ShippingFee, req.TaxFee, rate);
         if (dto.SubmitNow)
             req.Status = AcquisitionStatus.PendingApproval;
 
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
@@ -610,7 +613,7 @@ public sealed class AcquisitionsController : ControllerBase
         var prev = req.Status;
         req.Status = AcquisitionStatus.PendingApproval;
         req.UpdatedAt = DateTime.UtcNow;
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
@@ -675,7 +678,7 @@ public sealed class AcquisitionsController : ControllerBase
             req.AdminNote = dto.Note?.Trim();
             req.UpdatedAt = now;
 
-            req.Histories.Add(new AcquisitionHistory
+            _db.AcquisitionHistories.Add(new AcquisitionHistory
             {
                 Id = Guid.NewGuid(),
                 AcquisitionRequestId = req.Id,
@@ -704,7 +707,7 @@ public sealed class AcquisitionsController : ControllerBase
             req.Status = AcquisitionStatus.NeedsRevision;
             req.AdminNote = dto.Note.Trim();
             req.UpdatedAt = now;
-            req.Histories.Add(new AcquisitionHistory
+            _db.AcquisitionHistories.Add(new AcquisitionHistory
             {
                 Id = Guid.NewGuid(),
                 AcquisitionRequestId = req.Id,
@@ -730,7 +733,7 @@ public sealed class AcquisitionsController : ControllerBase
             req.Status = AcquisitionStatus.Rejected;
             req.AdminNote = dto.Note.Trim();
             req.UpdatedAt = now;
-            req.Histories.Add(new AcquisitionHistory
+            _db.AcquisitionHistories.Add(new AcquisitionHistory
             {
                 Id = Guid.NewGuid(),
                 AcquisitionRequestId = req.Id,
@@ -811,7 +814,7 @@ public sealed class AcquisitionsController : ControllerBase
         RecalculatePaymentStatus(req);
         req.UpdatedAt = now;
 
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
@@ -921,7 +924,7 @@ public sealed class AcquisitionsController : ControllerBase
             : AcquisitionStatus.Receiving;
         req.UpdatedAt = now;
 
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
@@ -988,7 +991,7 @@ public sealed class AcquisitionsController : ControllerBase
         RecalculatePaymentStatus(req);
         req.UpdatedAt = now;
 
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
@@ -1127,7 +1130,7 @@ public sealed class AcquisitionsController : ControllerBase
             RecalculatePaymentStatus(req);
         }
         req.UpdatedAt = now;
-        req.Histories.Add(new AcquisitionHistory
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
             Id = Guid.NewGuid(),
             AcquisitionRequestId = req.Id,
