@@ -10,6 +10,7 @@ import { BookCover } from '../components/BookCover';
 import FavoriteBookButton from '../components/FavoriteBookButton';
 import HomeFooter from '../components/HomeFooter';
 import HomeNavbar from '../components/HomeNavbar';
+import PickupQrTicketModal, { type PickupQrTicketLoan } from '../../../components/circulation/PickupQrTicketModal';
 import { useBookAvailability, useBookReviews, useHomeBook, type BookReview } from '../hooks/useHomeData';
 import './HomePage.css';
 import './BookDetailPage.css';
@@ -97,6 +98,7 @@ const BookDetailPage = () => {
   const [selectedPickupAt, setSelectedPickupAt] = useState('');
   const [pickupModalOpen, setPickupModalOpen] = useState(false);
   const [borrowSuccessOpen, setBorrowSuccessOpen] = useState(false);
+  const [createdBorrowLoan, setCreatedBorrowLoan] = useState<PickupQrTicketLoan | null>(null);
   const [pickupSlotsError, setPickupSlotsError] = useState<string | null>(null);
   const [loadingPickupSlots, setLoadingPickupSlots] = useState(false);
   const book = bookQuery.data;
@@ -207,13 +209,18 @@ const BookDetailPage = () => {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify({ bookId, pickupAt }),
       });
-      const result = await parseApiResponse<ApiEnvelope<unknown>>(response);
+      const result = await parseApiResponse<ApiEnvelope<PickupQrTicketLoan>>(response);
       if (!response.ok || !result?.success) {
         throw new Error(result?.error || `Không gửi được yêu cầu mượn (HTTP ${response.status}).`);
       }
+      return result.data ?? null;
     },
-    onSuccess: async () => {
-      setBorrowSuccessOpen(true);
+    onSuccess: async (createdLoan) => {
+      if (createdLoan) {
+        setCreatedBorrowLoan(createdLoan);
+      } else {
+        setBorrowSuccessOpen(true);
+      }
       await queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] });
       await queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] });
       setPickupSlotsVersion((v) => v + 1);
@@ -602,6 +609,16 @@ const BookDetailPage = () => {
           </section>
         </div>
       )}
+      <PickupQrTicketModal
+        loan={createdBorrowLoan}
+        subtitle="Đã gửi yêu cầu mượn sách thành công!"
+        secondaryLabel="Xem lịch sử mượn"
+        onSecondaryAction={() => {
+          setCreatedBorrowLoan(null);
+          navigate('/history?tab=loans');
+        }}
+        onClose={() => setCreatedBorrowLoan(null)}
+      />
       {borrowSuccessOpen && (
         <div className="book-borrow-success-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) setBorrowSuccessOpen(false);

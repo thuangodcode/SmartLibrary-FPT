@@ -11,6 +11,7 @@ import {
   Eye,
   LoaderCircle,
   Mail,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
@@ -25,6 +26,7 @@ import { paginateItems } from '../../../lib/paginateItems';
 import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
 import { LibrarianBackButton } from '../components/LibrarianBackButton';
+import LibrarianPickupQrScannerModal from '../../../components/circulation/LibrarianPickupQrScannerModal';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
 import {
   STATUS_LABELS,
@@ -551,6 +553,7 @@ function LoansView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<CirculationLoan | null>(null);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
   const [rejecting, setRejecting] = useState<CirculationLoan | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [renewConfirm, setRenewConfirm] = useState(false);
@@ -932,7 +935,10 @@ function LoansView() {
           </div>
           <div className="circ-pending-tools">
             <span className="circ-count">{filteredRequests.length} / {visibleRequests.length} yêu cầu</span>
-            {loansView === 'pending' && <Link className="circ-btn circ-btn--primary" to="/librarian/circulation/direct-borrow">Mượn tại quầy</Link>}
+            <button type="button" className="circ-btn circ-btn--primary" onClick={() => setQrScanOpen(true)}>
+              <QrCode size={15} /> Quét mã QR nhận sách
+            </button>
+            {loansView === 'pending' && <Link className="circ-btn" to="/librarian/circulation/direct-borrow">Mượn tại quầy</Link>}
           </div>
         </div>
         <div className="circ-pending-search">
@@ -1130,6 +1136,15 @@ function LoansView() {
           </section>
         </div>
       )}
+
+      <LibrarianPickupQrScannerModal
+        open={qrScanOpen}
+        onClose={() => setQrScanOpen(false)}
+        onConfirmed={() => {
+          void load();
+          void loadDashboard();
+        }}
+      />
 
       {detail && (
         <div className="circ-modal" role="presentation" onClick={() => setDetail(null)}>
