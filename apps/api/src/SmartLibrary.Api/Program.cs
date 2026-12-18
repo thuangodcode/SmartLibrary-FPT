@@ -342,6 +342,14 @@ try
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 CONSTRAINT ck_circulation_reminder_days CHECK (reminder_days IN (2, 4, 7, 14))
             );
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS pickup_qr_token VARCHAR(64) NULL;
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS pickup_qr_used_at TIMESTAMPTZ NULL;
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS pickup_qr_scanned_by_id UUID NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_borrow_records_pickup_qr_token
+                ON borrow_records (pickup_qr_token) WHERE pickup_qr_token IS NOT NULL;
+            UPDATE borrow_records
+            SET pickup_qr_token = 'SLPK-' || UPPER(SUBSTR(REPLACE(id::text, '-', ''), 1, 12))
+            WHERE pickup_qr_token IS NULL AND status IN ('pending', 'approved') AND is_deleted = FALSE;
             """);
     }
 }

@@ -82,7 +82,17 @@ public record CirculationLoanDto
     public Guid? ReadyReservationReaderId { get; init; }
     public Guid? ReadyReservationBookId { get; init; }
     public string? ReadyReservationBookTitle { get; init; }
+    public string? PickupQrToken { get; init; }
+    public DateTime? PickupQrUsedAt { get; init; }
 }
+
+public sealed record PickupQrLookupDto(
+    bool Valid,
+    string ReasonCode,
+    string Message,
+    CirculationLoanDto? Loan);
+
+public sealed record ConfirmPickupQrRequest(string Code);
 
 public record CirculationSettings
 {

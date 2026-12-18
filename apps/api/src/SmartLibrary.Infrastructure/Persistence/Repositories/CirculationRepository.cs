@@ -1267,8 +1267,40 @@ public class CirculationRepository : ICirculationRepository
             RenewalCount = loan.RenewalCount,
             RequiresApproval = isTextbook,
             Language = loan.BookCopy.Book.Language,
-            CanRenew = loan.Status is BorrowStatus.Borrowed or BorrowStatus.Overdue
+            CanRenew = loan.Status is BorrowStatus.Borrowed or BorrowStatus.Overdue,
+            PickupQrToken = loan.PickupQrToken,
+            PickupQrUsedAt = loan.PickupQrUsedAt
         };
+    }
+
+    public async Task<Guid?> FindLoanIdByPickupCodeAsync(string code, CancellationToken ct)
+    {
+        var normalized = code.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(normalized))
+            return null;
+
+        var byToken = await _db.BorrowRecords.AsNoTracking()
+            .Where(x => !x.IsDeleted && x.PickupQrToken != null && x.PickupQrToken.ToUpper() == normalized)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (byToken.HasValue)
+            return byToken.Value;
+
+        if (normalized.StartsWith("PM") && normalized.Length == 8)
+        {
+            var suffix = normalized[2..].ToLowerInvariant();
+            var candidates = await _db.BorrowRecords.AsNoTracking()
+                .Where(x => !x.IsDeleted)
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => x.Id)
+                .Take(500)
+                .ToListAsync(ct);
+            var matched = candidates.FirstOrDefault(id => id.ToString("N").EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            if (matched != Guid.Empty)
+                return matched;
+        }
+
+        return null;
     }
 
     private static CirculationFineDto MapFine(Fine fine)

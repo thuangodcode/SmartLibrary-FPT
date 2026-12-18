@@ -36,6 +36,7 @@ public interface ICirculationRepository
     Task ReloadTrackedLoanAsync(Guid loanId, CancellationToken ct);
     Task AddLoanAsync(BorrowRecord loan, CancellationToken ct);
     Task<BorrowRecord?> GetTrackedLoanAsync(Guid id, CancellationToken ct);
+    Task<Guid?> FindLoanIdByPickupCodeAsync(string code, CancellationToken ct);
     Task<BorrowRecord?> FindActiveLoanByBarcodeAsync(string barcode, CancellationToken ct);
     Task NotifyShelfRestockIfNeededAsync(Guid bookId, string? title, CancellationToken ct);
     Task<IReadOnlyList<CirculationLoanDto>> GetOverdueAsync(int finePerDay, CancellationToken ct);

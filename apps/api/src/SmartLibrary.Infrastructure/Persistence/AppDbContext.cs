@@ -153,6 +153,13 @@ public class AppDbContext : DbContext
                 v => v.HasValue ? v.Value.ToString().ToLower() : null,
                 v => v == null ? null : Enum.Parse<BookCondition>(v, true)
             );
+            entity.Property(b => b.PickupQrToken).HasColumnName("pickup_qr_token").HasMaxLength(64);
+            entity.Property(b => b.PickupQrUsedAt).HasColumnName("pickup_qr_used_at");
+            entity.Property(b => b.PickupQrScannedById).HasColumnName("pickup_qr_scanned_by_id");
+            entity.HasIndex(x => x.PickupQrToken)
+                .IsUnique()
+                .HasDatabaseName("idx_borrow_records_pickup_qr_token")
+                .HasFilter("pickup_qr_token IS NOT NULL");
         });
 
         modelBuilder.Entity<Fine>(entity =>
