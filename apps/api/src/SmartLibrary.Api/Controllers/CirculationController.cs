@@ -207,6 +207,23 @@ public class CirculationController : ControllerBase
         return Ok(ApiResponse<CirculationLoanDto>.Ok(result.Data!, new { message = "Đã hoàn tất mượn tại quầy." }));
     }
 
+    [HttpGet("pickup-qr/lookup")]
+    public async Task<IActionResult> LookupPickupQr([FromQuery] string? code, CancellationToken ct)
+    {
+        var lookup = await _circulation.LookupPickupQrAsync(code, ct);
+        return Ok(ApiResponse<PickupQrLookupDto>.Ok(lookup));
+    }
+
+    [HttpPost("pickup-qr/confirm")]
+    public async Task<IActionResult> ConfirmPickupQr([FromBody] ConfirmPickupQrRequest request, CancellationToken ct)
+    {
+        var result = await _circulation.ConfirmPickupQrAsync(request.Code, CirculationService.ReadUserId(User), ct);
+        if (!result.IsSuccess)
+            return Conflict(ApiResponse<object>.Fail(result.Error!));
+        await BroadcastBorrowUpdateAsync(result.Data!, ct);
+        return Ok(ApiResponse<CirculationLoanDto>.Ok(result.Data!, new { message = "Đã quét mã QR và xác nhận giao sách thành công." }));
+    }
+
     [HttpPost("loans/{id:guid}/reject")]
     public async Task<IActionResult> Reject(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RejectLoanRequest? request, CancellationToken ct)
     {

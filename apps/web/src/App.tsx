@@ -56,6 +56,7 @@ const ReaderFavoritesPage = lazy(() => import('./features/home/pages/ReaderFavor
 const SupportPage = lazy(() => import('./features/profile/pages/SupportPage'));
 const LibrarianSupportPage = lazy(() => import('./features/librarian/pages/LibrarianSupportPage'));
 const PinnedNewsPoster = lazy(() => import('./features/home/components/PinnedNewsPoster'));
+const BookAcquisitionPage = lazy(() => import('./features/acquisitions/BookAcquisitionPage'));
 
 function ProfileEntry() {
   const role = useAuthStore((state) => state.user?.role);
@@ -168,6 +169,7 @@ function App() {
         <Route path="readers/:userId" element={<AdminUserDetailPage audience="librarian" />} />
         <Route path="books" element={<LibrarianBooksEntry />} />
         <Route path="books/copies" element={<LibrarianCopiesPage />} />
+        <Route path="books/acquisitions" element={<BookAcquisitionPage mode="librarian" />} />
         <Route path="books/categories/new" element={<LibrarianCreateCategoryPage />} />
         <Route path="books/categories/:categoryId" element={<LibrarianCategoryBooksPage />} />
         <Route path="books/categories/:categoryId/add" element={<LibrarianCategoryBooksPage />} />
@@ -206,6 +208,7 @@ function App() {
         <Route path="books" element={<AdminSectionPage title="Quản lý sách" />} />
         <Route path="collection" element={<AdminCollectionPage />} />
         <Route path="collection/:categoryId" element={<AdminCollectionPage />} />
+        <Route path="acquisitions" element={<BookAcquisitionPage mode="admin" />} />
         <Route path="policies" element={<AdminPoliciesPage />} />
         <Route path="policies/create" element={<AdminPoliciesPage mode="create" />} />
         <Route path="policies/:policyCode/edit" element={<AdminPoliciesPage mode="edit" />} />

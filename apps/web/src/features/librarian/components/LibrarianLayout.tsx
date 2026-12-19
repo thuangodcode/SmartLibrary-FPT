@@ -24,6 +24,7 @@ import {
   CircleHelp,
   MessagesSquare,
   History,
+  ShoppingCart,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -52,6 +53,7 @@ const bookChildren = [
   { label: 'Danh sách bản sao', to: '/librarian/books/copies?tab=copies', icon: BookCopy, end: true },
   { label: 'Quản lý kho', to: '/librarian/books/copies?tab=sorting', icon: Boxes, end: true },
   { label: 'Quản lý kệ sách', to: '/librarian/books/copies?tab=locations', icon: MapPin, end: true },
+  { label: 'Yêu cầu nhập sách', to: '/librarian/books/acquisitions', icon: ShoppingCart, end: false },
 ];
 
 const navigation = [

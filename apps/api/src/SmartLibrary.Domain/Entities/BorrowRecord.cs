@@ -17,6 +17,9 @@ public class BorrowRecord : AuditableEntity, ISoftDeletable
     public BookCondition? ReturnCondition { get; set; }
     public int RenewalCount { get; set; }
     public string? Notes { get; set; }
+    public string? PickupQrToken { get; set; }
+    public DateTime? PickupQrUsedAt { get; set; }
+    public Guid? PickupQrScannedById { get; set; }
     public bool IsDeleted { get; set; }
 
     // Navigation

@@ -539,6 +539,8 @@ public class CirculationService
             loan.Status = BorrowStatus.Borrowed;
             loan.LibrarianId = librarianId == Guid.Empty ? loan.LibrarianId : librarianId;
             loan.BorrowDate = now;
+            loan.PickupQrUsedAt ??= now;
+            loan.PickupQrScannedById ??= librarianId == Guid.Empty ? null : librarianId;
             MarkBorrowed(loan.BookCopy);
             var isMorning = loan.PickupAt.HasValue
                 ? CirculationRules.IsMorning(loan.PickupAt.Value, settings)
@@ -553,6 +555,149 @@ public class CirculationService
             await _unitOfWork.SaveChangesAsync(ct);
             await _repository.NotifyShelfRestockIfNeededAsync(loan.BookCopy.BookId, loan.BookCopy.Book.Title, ct);
             await _unitOfWork.SaveChangesAsync(ct);
+            return Result<CirculationLoanDto>.Success((await _repository.GetLoanAsync(loan.Id, settings.FinePerDay, ct))!);
+        }, ct);
+    }
+
+    private static string GeneratePickupQrToken()
+        => "SLPK-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6));
+
+    public async Task<PickupQrLookupDto> LookupPickupQrAsync(string? rawCode, CancellationToken ct = default)
+    {
+        await ExpireUncollectedPickupsAsync(ct);
+        var code = rawCode?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(code))
+            return new PickupQrLookupDto(false, "NOT_FOUND", "Vui lòng quét mã QR hoặc nhập mã nhận sách.", null);
+
+        var loanId = await _repository.FindLoanIdByPickupCodeAsync(code, ct);
+        if (!loanId.HasValue)
+            return new PickupQrLookupDto(false, "NOT_FOUND", "Không tìm thấy phiếu mượn hợp lệ với mã này.", null);
+
+        var settings = await _repository.GetSettingsAsync(ct);
+        var loanDto = await _repository.GetLoanAsync(loanId.Value, settings.FinePerDay, ct);
+        if (loanDto is null)
+            return new PickupQrLookupDto(false, "NOT_FOUND", "Không tìm thấy thông tin phiếu mượn.", null);
+
+        if (loanDto.PickupQrUsedAt.HasValue || loanDto.Status is "Borrowed" or "Returned" or "Overdue")
+        {
+            var usedTime = loanDto.PickupQrUsedAt ?? loanDto.BorrowDate;
+            var timeNote = usedTime.HasValue ? $" lúc {FormatPickup(usedTime)}" : string.Empty;
+            return new PickupQrLookupDto(false, "ALREADY_USED", $"Mã QR này đã được sử dụng{timeNote}. Mỗi mã chỉ được xác nhận 1 lần duy nhất.", loanDto);
+        }
+
+        if (loanDto.Status == "Rejected")
+            return new PickupQrLookupDto(false, "CANCELLED", "Phiếu mượn đã bị hủy hoặc quá hạn nhận sách. Mã QR không còn hiệu lực.", loanDto);
+
+        if (loanDto.Status is not ("Pending" or "Approved"))
+            return new PickupQrLookupDto(false, "INVALID_STATUS", "Phiếu mượn không ở trạng thái chờ nhận sách.", loanDto);
+
+        if (loanDto.PickupAt.HasValue)
+        {
+            var deadlineUtc = CirculationRules.GetPickupDeadlineUtc(loanDto.PickupAt.Value, settings);
+            if (DateTime.UtcNow > deadlineUtc.AddMinutes(30))
+                return new PickupQrLookupDto(false, "EXPIRED", "Đã quá khung giờ hẹn nhận sách. Đơn sẽ bị hủy và mã QR mất hiệu lực.", loanDto);
+        }
+
+        return new PickupQrLookupDto(true, "VALID", "Mã nhận sách hợp lệ. Kiểm tra thông tin và bấm Xác nhận giao sách.", loanDto);
+    }
+
+    public async Task<Result<CirculationLoanDto>> ConfirmPickupQrAsync(
+        string? rawCode, Guid librarianId, CancellationToken ct = default)
+    {
+        await ExpireUncollectedPickupsAsync(ct);
+        var code = rawCode?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(code))
+            return Result<CirculationLoanDto>.Failure("Mã nhận sách không được để trống.");
+
+        var loanId = await _repository.FindLoanIdByPickupCodeAsync(code, ct);
+        if (!loanId.HasValue)
+            return Result<CirculationLoanDto>.Failure("Mã QR không hợp lệ hoặc không thuộc phiếu mượn nào.");
+
+        return await _repository.InTransactionAsync(async () =>
+        {
+            await _repository.LockBorrowRequestAsync(loanId.Value, ct);
+            var loan = await _repository.GetTrackedLoanAsync(loanId.Value, ct);
+            if (loan is null)
+                return Result<CirculationLoanDto>.Failure("Không tìm thấy phiếu mượn.");
+            await _repository.ReloadTrackedLoanAsync(loanId.Value, ct);
+
+            if (loan.PickupQrUsedAt.HasValue || loan.Status is BorrowStatus.Borrowed or BorrowStatus.Returned or BorrowStatus.Overdue)
+                return Result<CirculationLoanDto>.Failure("Mã QR này đã được sử dụng trước đó. Mỗi mã chỉ được xác nhận 1 lần duy nhất.");
+
+            if (loan.Status == BorrowStatus.Rejected)
+                return Result<CirculationLoanDto>.Failure("Phiếu mượn đã bị hủy hoặc từ chối. Mã QR không còn hiệu lực.");
+
+            if (loan.Status is not (BorrowStatus.Pending or BorrowStatus.Approved))
+                return Result<CirculationLoanDto>.Failure("Phiếu mượn không ở trạng thái chờ nhận sách.");
+
+            var settings = await _repository.GetSettingsAsync(ct);
+            var now = DateTime.UtcNow;
+
+            if (loan.PickupAt.HasValue)
+            {
+                var deadlineUtc = CirculationRules.GetPickupDeadlineUtc(loan.PickupAt.Value, settings);
+                if (now > deadlineUtc.AddMinutes(30))
+                {
+                    loan.Status = BorrowStatus.Rejected;
+                    loan.Notes = AppendNote(loan.Notes, "Tự hủy vì độc giả đến muộn quá thời gian hẹn nhận sách.");
+                    if (loan.BookCopy is not null)
+                        SetCopyAvailability(loan.BookCopy, loan.BookCopy.Condition, loan.BookCopy.Condition is not (BookCondition.Damaged or BookCondition.Lost));
+                    await NotifyAsync(loan.ReaderId, "Yêu cầu mượn đã hết hạn",
+                        $"Yêu cầu nhận “{loan.BookCopy?.Book?.Title}” đã bị hủy vì quá thời gian hẹn nhận sách. Mã QR đã mất hiệu lực.",
+                        "borrow", ct, entityId: loan.Id);
+                    await _unitOfWork.SaveChangesAsync(ct);
+                    return Result<CirculationLoanDto>.Failure("Độc giả đã đến muộn quá khung giờ hẹn nhận sách. Đơn đặt đã tự động hủy và mã QR mất hiệu lực.");
+                }
+            }
+
+            if (loan.BookCopy.Condition is BookCondition.Damaged or BookCondition.Lost)
+                return Result<CirculationLoanDto>.Failure("Bản sao không đủ điều kiện sử dụng. Chưa giao sách.");
+
+            await _repository.LockBorrowReaderAsync(loan.ReaderId, ct);
+            var reader = await _repository.FindReaderAsync(loan.ReaderId.ToString(), ct);
+            if (reader is null)
+                return Result<CirculationLoanDto>.Failure("Không tìm thấy độc giả của phiếu mượn.");
+
+            var readerError = await CheckReaderAsync(reader, settings, now, ct, loan.Id);
+            if (readerError is not null)
+            {
+                await NotifyAsync(loan.ReaderId, "Không thể hoàn tất mượn sách", readerError, "borrow", ct, entityId: loan.Id);
+                await _unitOfWork.SaveChangesAsync(ct);
+                return Result<CirculationLoanDto>.Failure(readerError);
+            }
+
+            var borrowDays = CirculationRules.BorrowDays(settings, loan.BookCopy.Book.Language);
+            var missingDays = CirculationRules.MissingBorrowDays(borrowDays);
+            if (missingDays is not null)
+                return Result<CirculationLoanDto>.Failure(missingDays);
+
+            loan.AcceptedAt ??= now;
+            loan.Status = BorrowStatus.Borrowed;
+            loan.LibrarianId = librarianId == Guid.Empty ? loan.LibrarianId : librarianId;
+            loan.BorrowDate = now;
+            loan.PickupQrUsedAt ??= now;
+            loan.PickupQrScannedById ??= librarianId == Guid.Empty ? null : librarianId;
+            loan.PickupQrUsedAt = now;
+            loan.PickupQrScannedById = librarianId == Guid.Empty ? null : librarianId;
+            loan.Notes = AppendNote(loan.Notes, "Đã quét mã QR nhận sách và bàn giao tại quầy.");
+            MarkBorrowed(loan.BookCopy);
+
+            var isMorning = loan.PickupAt.HasValue
+                ? CirculationRules.IsMorning(loan.PickupAt.Value, settings)
+                : CirculationRules.IsMorning(now, settings);
+            loan.DueDate = CirculationRules.CalculateDueDate(now, borrowDays, isMorning, settings);
+            await AddExternalServiceFeeAsync(loan, reader, settings, renewal: false, ct);
+            await CompleteReservationAsync(loan.ReaderId, loan.BookCopy.BookId, now, ct);
+
+            var student = string.IsNullOrWhiteSpace(reader.StudentId) ? "Chưa có mã sinh viên" : reader.StudentId;
+            await NotifyAsync(loan.ReaderId, "Đã hoàn tất nhận sách qua mã QR",
+                $"Độc giả: {reader.FullName} ({student}). Sách: “{loan.BookCopy.Book.Title}”. Bản sao: {loan.BookCopy.Barcode}. Bắt đầu mượn: {FormatPickup(loan.BorrowDate)}. Hạn trả: {FormatPickup(loan.DueDate)}.",
+                "borrow", ct, entityId: loan.Id);
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            await _repository.NotifyShelfRestockIfNeededAsync(loan.BookCopy.BookId, loan.BookCopy.Book.Title, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+
             return Result<CirculationLoanDto>.Success((await _repository.GetLoanAsync(loan.Id, settings.FinePerDay, ct))!);
         }, ct);
     }
@@ -1486,6 +1631,7 @@ public class CirculationService
                 PickupAt = pickupAt.UtcDateTime,
                 DueDate = expectedDueDate,
                 Status = BorrowStatus.Pending,
+                PickupQrToken = GeneratePickupQrToken(),
                 Notes = "Độc giả gửi yêu cầu và đã giữ bản sao. Chờ thủ thư tiếp nhận."
             };
             await _repository.AddLoanAsync(loan, ct);

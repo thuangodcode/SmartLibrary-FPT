@@ -10,11 +10,13 @@ import {
   CheckCircle2,
   Clock3,
   LoaderCircle,
+  QrCode,
   RefreshCw,
   Wallet,
 } from 'lucide-react';
 import HomeNavbar from '../../home/components/HomeNavbar';
 import HomeFooter from '../../home/components/HomeFooter';
+import PickupQrTicketModal, { type PickupQrTicketLoan } from '../../../components/circulation/PickupQrTicketModal';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
@@ -44,6 +46,7 @@ interface CirculationLoan {
   hasFine?: boolean;
   copyCondition?: string;
   suggestedFine: number | null;
+  pickupQrToken?: string | null;
 }
 
 interface CirculationFine {
@@ -188,6 +191,7 @@ const HistoryPage = () => {
   };
   const [renewingId, setRenewingId] = useState<string | null>(null);
   const [paymentCheckout, setPaymentCheckout] = useState<FinePaymentCheckout | null>(null);
+  const [qrLoan, setQrLoan] = useState<PickupQrTicketLoan | null>(null);
   const [paymentBusy, setPaymentBusy] = useState<string | null>(null);
   const renewalRequestInFlight = useRef(false);
   const quietRefreshRef = useRef(false);
@@ -608,6 +612,17 @@ const HistoryPage = () => {
                   <span className={`history-status history-status--${loan.displayStatus.toLowerCase()}`}>
                     {statusLabel[loan.displayStatus] ?? loan.displayStatus}
                   </span>
+                  {['Pending', 'Approved'].includes(loan.status) && (
+                    <button
+                      type="button"
+                      className="history-renew-button"
+                      style={{ background: '#ea580c', color: '#ffffff', borderColor: '#ea580c' }}
+                      onClick={() => setQrLoan(loan)}
+                    >
+                      <QrCode size={14} />
+                      Mã nhận sách
+                    </button>
+                  )}
                   {['Borrowed', 'Overdue'].includes(loan.status) && !loan.canRenew && loan.renewalUnavailableReason && (
                     <span className="history-renew-note">{loan.renewalUnavailableReason}</span>
                   )}
@@ -736,6 +751,7 @@ const HistoryPage = () => {
           </section>
         </div>
       )}
+      <PickupQrTicketModal loan={qrLoan} onClose={() => setQrLoan(null)} />
       <HomeFooter />
     </div>
   );
