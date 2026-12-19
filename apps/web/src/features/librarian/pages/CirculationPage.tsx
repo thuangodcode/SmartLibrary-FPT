@@ -1355,6 +1355,10 @@ function ReturnView() {
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
   const [activity, setActivity] = useState<CirculationActivity[]>([]);
+  const [waitingReturnLoans, setWaitingReturnLoans] = useState<CirculationLoan[]>([]);
+  const [waitingSearch, setWaitingSearch] = useState('');
+  const [waitingPage, setWaitingPage] = useState(1);
+  const waitingPageSize = 10;
   const [activityPage, setActivityPage] = useState(1);
   const activityPageSize = 10;
   const [selectedReader, setSelectedReader] = useState<ReservationOption | null>(null);
@@ -1362,7 +1366,8 @@ function ReturnView() {
   const [activeLoans, setActiveLoans] = useState<CirculationLoan[]>([]);
   const [loadingLoans, setLoadingLoans] = useState(false);
   const [loansError, setLoansError] = useState<string | null>(null);
-  const [returnMode, setReturnMode] = useState<'reader' | 'barcode' | 'activity'>(params.get('barcode') || params.get('mode') === 'barcode' ? 'barcode' : 'reader');
+  const [manualViewOpen, setManualViewOpen] = useState(Boolean(params.get('barcode') || params.get('mode') === 'barcode' || params.get('mode') === 'manual'));
+  const [returnTab, setReturnTab] = useState<'waiting' | 'activity'>('waiting');
   const [manualBarcode, setManualBarcode] = useState(params.get('barcode') ?? '');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1372,16 +1377,27 @@ function ReturnView() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [statsRes, activityRes] = await Promise.all([
+      const [statsRes, activityRes, borrowedRes, overdueRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/v1/circulation/stats`, { headers }),
         fetch(`${API_BASE_URL}/api/v1/circulation/activity`, { headers }),
+        fetch(`${API_BASE_URL}/api/v1/circulation/loans?status=Borrowed&page=1&pageSize=100`, { headers }),
+        fetch(`${API_BASE_URL}/api/v1/circulation/overdue`, { headers }),
       ]);
       const statsJson = await parseApiResponse<ApiResult<CirculationStats>>(statsRes);
       const activityJson = await parseApiResponse<ApiResult<CirculationActivity[]>>(activityRes);
+      const borrowedJson = await parseApiResponse<ApiResult<LoanList>>(borrowedRes);
+      const overdueJson = await parseApiResponse<ApiResult<CirculationLoan[]>>(overdueRes);
       if (!statsRes.ok || !statsJson?.success) throw new Error(statsJson?.error || 'Không tải được thống kê.');
       if (!activityRes.ok || !activityJson?.success) throw new Error(activityJson?.error || 'Không tải được giao dịch.');
       setStats(statsJson?.data ?? null);
       setActivity(activityJson?.data ?? []);
+
+      const mergedMap = new Map<string, CirculationLoan>();
+      for (const item of overdueJson?.data ?? []) mergedMap.set(item.id, item);
+      for (const item of borrowedJson?.data?.items ?? []) {
+        if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+      }
+      setWaitingReturnLoans(Array.from(mergedMap.values()));
       setError(null);
     } catch (err) {
       const message = errorMessage(err, 'Không tải được dữ liệu trả sách.');
@@ -1422,166 +1438,105 @@ function ReturnView() {
     setLoansError(null);
   };
 
-  return (
-    <section className="circ-page">
-      <Chrome tab="return" stats={stats} loading={loading} />
-      <div className="circ-toolbar-end">
-        <span />
-        <button type="button" className="circ-btn" disabled={loading} onClick={() => void load()}>
-          {loading ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}
-          {loading ? 'Đang tải...' : 'Làm mới'}
-        </button>
-      </div>
-      {error && <p className="circ-banner is-err">{error}</p>}
+  const filteredWaitingLoans = waitingReturnLoans.filter((loan) => {
+    const q = waitingSearch.trim().toLowerCase();
+    if (!q) return true;
+    return [loan.code, loan.bookTitle, loan.barcode, loan.readerName, loan.studentId ?? '', loan.readerEmail ?? '']
+      .some((field) => field.toLowerCase().includes(q));
+  });
 
-      <div className="circ-action-hero-grid">
+  if (manualViewOpen) {
+    return (
+      <section className="circ-page circ-page--direct-checkout">
         <button
           type="button"
-          className={`circ-action-hero-card circ-action-hero-card--qr${qrReturnOpen ? ' is-active' : ''}`}
-          onClick={() => {
-            setQrInitialCode('');
-            setQrReturnOpen(true);
-          }}
+          className="circ-btn"
+          style={{ width: 'fit-content', borderColor: '#fdba74', color: '#c2410c', background: '#fff7ed' }}
+          onClick={() => setManualViewOpen(false)}
         >
-          <div className="circ-action-hero-left">
-            <span className="circ-action-hero-icon circ-action-hero-icon--qr">
-              <QrCode size={22} />
-            </span>
-            <div>
-              <h3 className="circ-action-hero-title">Quét mã QR trả sách</h3>
-              <p className="circ-action-hero-sub">Quét mã trả sách để tự kiểm tra quá hạn và xác nhận trả</p>
-            </div>
-          </div>
-          <ArrowRight size={18} color="#ea580c" />
+          ← Quay lại danh sách
         </button>
-
-        <button
-          type="button"
-          className={`circ-action-hero-card circ-action-hero-card--manual${returnMode !== 'activity' ? ' is-active' : ''}`}
-          onClick={() => setReturnMode('reader')}
-        >
-          <div className="circ-action-hero-left">
-            <span className="circ-action-hero-icon circ-action-hero-icon--manual">
-              <BookOpen size={22} />
-            </span>
-            <div>
-              <h3 className="circ-action-hero-title">Trả sách thủ công</h3>
-              <p className="circ-action-hero-sub">Tìm theo tên độc giả, MSSV, email hoặc nhập trực tiếp mã vạch</p>
-            </div>
-          </div>
-          <ArrowRight size={18} color="#64748b" />
-        </button>
-      </div>
-
-      <WorkflowTabs
-        label="Nội dung trả sách"
-        value={returnMode === 'barcode' ? 'reader' : returnMode}
-        onChange={(value) => setReturnMode(value as 'reader' | 'activity')}
-        tabs={[
-          { value: 'reader', label: 'Trả sách thủ công' },
-          { value: 'activity', label: 'Giao dịch gần đây', count: activity.length },
-        ]}
-      />
-
-      {returnMode === 'activity' ? (
-      <section className="circ-card" id="circ-panel-activity" role="tabpanel" aria-labelledby="circ-tab-activity" tabIndex={0}>
-        <h2>Giao dịch gần đây</h2>
-        {loading ? (
-          <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải giao dịch...</p>
-        ) : !activity.length ? <p className="circ-empty">Chưa có giao dịch gần đây.</p> : (
-          <div className="circ-table-wrap">
-            <table className="circ-table">
-              <thead><tr><th>Thời gian</th><th>Loại</th><th>Mã vạch</th><th>Độc giả</th></tr></thead>
-              <tbody>
-                {paginateItems(activity, activityPage, activityPageSize).map((item) => (
-                  <tr key={item.id}>
-                    <td>{formatDateTime(item.at)}</td>
-                    <td><span className={`circ-badge is-${item.kind.toLowerCase()}`}>{item.kind === 'Returned' ? 'Trả' : 'Mượn'}</span></td>
-                    <td>{item.barcode}</td>
-                    <td>{item.readerName}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <TablePagination page={activityPage} pageSize={activityPageSize} totalItems={activity.length} onPageChange={setActivityPage} label="giao dịch" />
-          </div>
-        )}
-      </section>
-      ) : <div className="circ-card circ-return-panel" id={`circ-panel-${returnMode}`} role="tabpanel" aria-labelledby={`circ-tab-${returnMode}`} tabIndex={0}>
-        <div className="circ-return-section-header">
+        <nav className="circ-crumb" aria-label="Breadcrumb">
+          <button
+            type="button"
+            onClick={() => setManualViewOpen(false)}
+            style={{ background: 'none', border: 'none', padding: 0, color: '#64748b', cursor: 'pointer', font: 'inherit' }}
+          >
+            Trả sách
+          </button>
+          <span>/</span>
+          <strong>Trả sách thủ công</strong>
+        </nav>
+        <header className="circ-direct-heading">
           <div>
-            <h2>Trả sách thủ công</h2>
-            <p>Tra cứu theo độc giả hoặc nhập trực tiếp mã vạch / mã phiếu để kiểm tra tình trạng sách và xác nhận trả.</p>
+            <h1>Trả sách thủ công</h1>
+            <p>Tra cứu theo tên độc giả, MSSV, email hoặc nhập trực tiếp mã vạch bản sao để kiểm tra và xác nhận trả sách.</p>
           </div>
-        </div>
+        </header>
 
-        <div className="circ-return-reader-grid">
-          <div className="circ-return-reader-search">
-            <ReservationAutocomplete
-              label="Nhập tên độc giả, mã thẻ hoặc MSSV"
-              placeholder="Tìm theo họ tên, mã sinh viên (ví dụ SE1...), email..."
-              endpoint="reader"
-              value={readerSearch}
-              selected={selectedReader}
-              onChange={setReaderSearch}
-              onSelect={(opt) => {
-                handleReaderSelect(opt);
-                setReaderSearch(opt.label);
-              }}
-              onClear={() => {
-                handleReaderClear();
-                setReaderSearch('');
-              }}
-            />
-          </div>
+        {error && <p className="circ-banner is-err">{error}</p>}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!manualBarcode.trim()) return;
+        <form
+          className="circ-card circ-direct-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (manualBarcode.trim()) {
               setQrInitialCode(manualBarcode.trim());
               setQrReturnOpen(true);
+            }
+          }}
+        >
+          <ReservationAutocomplete
+            label="Mã thẻ hoặc thông tin độc giả"
+            placeholder="Nhập mã thẻ, email, họ tên hoặc MSSV (ví dụ SE1...)"
+            endpoint="reader"
+            value={readerSearch}
+            selected={selectedReader}
+            onChange={setReaderSearch}
+            onSelect={(opt) => {
+              handleReaderSelect(opt);
+              setReaderSearch(opt.label);
             }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-          >
-            <label className="circ-field" style={{ margin: 0 }}>
-              <span>Hoặc nhập mã vạch sách / mã phiếu / mã trả sách</span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  value={manualBarcode}
-                  onChange={(e) => setManualBarcode(e.target.value)}
-                  placeholder="VD: py01-01, PM99B9FF hoặc SLRT-..."
-                />
-                <button
-                  type="submit"
-                  className="circ-btn circ-btn--primary"
-                  disabled={!manualBarcode.trim()}
-                  style={{ whiteSpace: 'nowrap' }}
-                >
-                  <Search size={14} /> Kiểm tra
-                </button>
-              </div>
-            </label>
-          </form>
-        </div>
+            onClear={() => {
+              handleReaderClear();
+              setReaderSearch('');
+            }}
+          />
 
-        <div className="circ-return-policy-box">
-          <div className="circ-policy-item">
-            <strong>Tự động nhận diện quá hạn:</strong>
-            <span>Trả đúng hạn mặc định <strong>Bình thường</strong>; trả muộn tự chuyển <strong>Quá hạn</strong> và tính phạt {stats?.suggestedFinePerDay ? `${formatMoney(stats.suggestedFinePerDay)}/ngày` : 'theo chính sách'}.</span>
+          <label className="circ-field" style={{ margin: 0 }}>
+            <span style={{ fontWeight: 700, color: '#0f172a' }}>Mã vạch sách / Mã phiếu / Mã trả sách</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid #cbd5e1', borderRadius: 12, padding: '6px 12px', background: '#ffffff' }}>
+              <BookOpen size={17} color="#64748b" style={{ flexShrink: 0 }} />
+              <input
+                value={manualBarcode}
+                onChange={(e) => setManualBarcode(e.target.value)}
+                placeholder="Nhập mã vạch bản sao (ví dụ py01-01), mã phiếu (PM...) hoặc mã trả sách (SLRT-)..."
+                style={{ border: 'none', outline: 'none', width: '100%', padding: '6px 0', background: 'transparent' }}
+              />
+            </div>
+          </label>
+
+          <p className="circ-hint" style={{ margin: 0 }}>
+            Khi chọn độc giả hoặc nhập mã vạch, hệ thống tự động nhận diện đúng hạn / quá hạn và cho phép đánh giá hư hỏng, nhập tiền bồi thường trước khi xác nhận trả sách.
+          </p>
+
+          <div>
+            <button
+              type="submit"
+              className="circ-btn circ-btn--primary"
+              disabled={!manualBarcode.trim()}
+            >
+              <Search size={15} /> Kiểm tra &amp; Xác nhận trả sách
+            </button>
           </div>
-          <div className="circ-policy-item">
-            <strong>Hư hỏng nhẹ / Hư hỏng nặng:</strong>
-            <span>Thủ thư chọn mức độ hư hỏng thực tế và nhập số tiền bồi thường tương ứng trước khi bấm <strong>Xác nhận trả sách</strong>.</span>
-          </div>
-        </div>
+        </form>
 
         {selectedReader && (
-          <div className="circ-reader-loans-panel">
+          <section className="circ-card" style={{ marginTop: 14 }}>
             <div className="circ-reader-loans-header">
               <h3>
                 <BookOpen size={16} />
-                Sách đang mượn ({activeLoans.length})
+                Sách đang mượn của độc giả ({activeLoans.length})
               </h3>
               <span>Độc giả: <strong>{selectedReader.label}</strong> {selectedReader.detail && `· ${selectedReader.detail}`}</span>
             </div>
@@ -1626,16 +1581,194 @@ function ReturnView() {
                           setQrReturnOpen(true);
                         }}
                       >
-                        <RotateCcw size={14} /> Kiểm tra &amp; Xác nhận trả sách
+                        <RotateCcw size={14} /> Kiểm tra &amp; Trả sách
                       </button>
                     </div>
                   </article>
                 ))}
               </div>
             )}
+          </section>
+        )}
+
+        <LibrarianReturnQrScannerModal
+          open={qrReturnOpen}
+          initialCode={qrInitialCode}
+          onClose={() => {
+            setQrReturnOpen(false);
+            setQrInitialCode('');
+          }}
+          onConfirmed={() => {
+            void load();
+            if (selectedReader) handleReaderSelect(selectedReader);
+            setManualBarcode('');
+          }}
+        />
+      </section>
+    );
+  }
+
+  return (
+    <section className="circ-page">
+      <Chrome tab="return" stats={stats} loading={loading} />
+      <div className="circ-toolbar-end">
+        <span />
+        <button type="button" className="circ-btn" disabled={loading} onClick={() => void load()}>
+          {loading ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}
+          {loading ? 'Đang tải...' : 'Làm mới'}
+        </button>
+      </div>
+      {error && <p className="circ-banner is-err">{error}</p>}
+
+      <div className="circ-action-hero-grid">
+        <button
+          type="button"
+          className={`circ-action-hero-card circ-action-hero-card--qr${qrReturnOpen ? ' is-active' : ''}`}
+          onClick={() => {
+            setQrInitialCode('');
+            setQrReturnOpen(true);
+          }}
+        >
+          <div className="circ-action-hero-left">
+            <span className="circ-action-hero-icon circ-action-hero-icon--qr">
+              <QrCode size={22} />
+            </span>
+            <div>
+              <h3 className="circ-action-hero-title">Quét mã QR trả sách</h3>
+              <p className="circ-action-hero-sub">Quét mã để kiểm tra thông tin và xác nhận trả sách</p>
+            </div>
+          </div>
+          <ArrowRight size={18} color="#ea580c" />
+        </button>
+
+        <button
+          type="button"
+          className="circ-action-hero-card circ-action-hero-card--manual"
+          onClick={() => setManualViewOpen(true)}
+        >
+          <div className="circ-action-hero-left">
+            <span className="circ-action-hero-icon circ-action-hero-icon--manual">
+              <BookOpen size={22} />
+            </span>
+            <div>
+              <h3 className="circ-action-hero-title">Trả sách thủ công</h3>
+              <p className="circ-action-hero-sub">Tìm theo tên độc giả, MSSV, email hoặc nhập trực tiếp mã vạch</p>
+            </div>
+          </div>
+          <ArrowRight size={18} color="#64748b" />
+        </button>
+      </div>
+
+      <WorkflowTabs
+        label="Nội dung trả sách"
+        value={returnTab}
+        onChange={(value) => setReturnTab(value as 'waiting' | 'activity')}
+        tabs={[
+          { value: 'waiting', label: 'Yêu cầu chờ xử lý', count: waitingReturnLoans.length },
+          { value: 'activity', label: 'Giao dịch gần đây', count: activity.length },
+        ]}
+      />
+
+      {returnTab === 'activity' ? (
+      <section className="circ-card" id="circ-panel-activity" role="tabpanel" aria-labelledby="circ-tab-activity" tabIndex={0}>
+        <h2>Giao dịch gần đây</h2>
+        {loading ? (
+          <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải giao dịch...</p>
+        ) : !activity.length ? <p className="circ-empty">Chưa có giao dịch gần đây.</p> : (
+          <div className="circ-table-wrap">
+            <table className="circ-table">
+              <thead><tr><th>Thời gian</th><th>Loại</th><th>Mã vạch</th><th>Độc giả</th></tr></thead>
+              <tbody>
+                {paginateItems(activity, activityPage, activityPageSize).map((item) => (
+                  <tr key={item.id}>
+                    <td>{formatDateTime(item.at)}</td>
+                    <td><span className={`circ-badge is-${item.kind.toLowerCase()}`}>{item.kind === 'Returned' ? 'Trả' : 'Mượn'}</span></td>
+                    <td>{item.barcode}</td>
+                    <td>{item.readerName}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <TablePagination page={activityPage} pageSize={activityPageSize} totalItems={activity.length} onPageChange={setActivityPage} label="giao dịch" />
           </div>
         )}
-      </div>}
+      </section>
+      ) : (
+      <section className="circ-card circ-pending-card" id="circ-panel-waiting" role="tabpanel" aria-labelledby="circ-tab-waiting" tabIndex={0}>
+        <div className="circ-card-head">
+          <div>
+            <h2>Yêu cầu chờ xử lý</h2>
+            <p className="circ-card-subtitle">Danh sách sách đang mượn và quá hạn chờ độc giả trả tại quầy.</p>
+          </div>
+          <div className="circ-pending-tools">
+            <span className="circ-count">{filteredWaitingLoans.length} / {waitingReturnLoans.length} yêu cầu</span>
+          </div>
+        </div>
+        <div className="circ-pending-search">
+          <DebouncedSearchInput
+            value={waitingSearch}
+            onSearch={(val) => {
+              setWaitingSearch(val);
+              setWaitingPage(1);
+            }}
+          />
+        </div>
+        {loading && !waitingReturnLoans.length ? (
+          <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang tải danh sách chờ trả...</p>
+        ) : !filteredWaitingLoans.length ? (
+          <p className="circ-empty">{waitingSearch.trim() ? 'Không tìm thấy phiếu phù hợp.' : 'Hiện không có sách đang mượn chờ trả.'}</p>
+        ) : (
+          <div className="circ-table-wrap circ-request-table-wrap">
+            <table className="circ-table circ-request-table">
+              <thead>
+                <tr>
+                  <th>Độc giả</th>
+                  <th>Sách / bản sao</th>
+                  <th>Ngày mượn</th>
+                  <th>Hạn trả</th>
+                  <th>Trạng thái</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginateItems(filteredWaitingLoans, waitingPage, waitingPageSize).map((loan) => (
+                  <tr key={loan.id}>
+                    <td>
+                      <strong>{loan.readerName}</strong>
+                      <div style={{ fontSize: 12, color: '#64748b' }}>{loan.studentId || loan.readerEmail || '—'}</div>
+                    </td>
+                    <td>
+                      <strong>{loan.bookTitle}</strong>
+                      <div style={{ fontSize: 12, color: '#64748b' }}>{loan.code} · {loan.barcode}</div>
+                    </td>
+                    <td>{formatDateTime(loan.borrowDate)}</td>
+                    <td>{formatDateTime(loan.dueDate)}</td>
+                    <td>
+                      <span className={`circ-badge is-${loan.displayStatus.toLowerCase()}`}>
+                        {loan.overdueDays > 0 ? `Quá hạn ${loan.overdueDays} ngày` : (STATUS_LABELS[loan.displayStatus] ?? 'Đang mượn')}
+                      </span>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="circ-btn circ-btn--primary"
+                        onClick={() => {
+                          setQrInitialCode(loan.barcode || loan.code);
+                          setQrReturnOpen(true);
+                        }}
+                      >
+                        <RotateCcw size={14} /> Trả sách
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <TablePagination page={waitingPage} pageSize={waitingPageSize} totalItems={filteredWaitingLoans.length} onPageChange={setWaitingPage} label="phiếu chờ trả" />
+          </div>
+        )}
+      </section>
+      )}
 
       <LibrarianReturnQrScannerModal
         open={qrReturnOpen}
@@ -1646,9 +1779,7 @@ function ReturnView() {
         }}
         onConfirmed={() => {
           void load();
-          if (selectedReader) {
-            handleReaderSelect(selectedReader);
-          }
+          if (selectedReader) handleReaderSelect(selectedReader);
           setManualBarcode('');
         }}
       />
