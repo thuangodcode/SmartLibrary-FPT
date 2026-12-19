@@ -47,6 +47,7 @@ interface CirculationLoan {
   copyCondition?: string;
   suggestedFine: number | null;
   pickupQrToken?: string | null;
+  returnQrToken?: string | null;
 }
 
 interface CirculationFine {
@@ -191,7 +192,7 @@ const HistoryPage = () => {
   };
   const [renewingId, setRenewingId] = useState<string | null>(null);
   const [paymentCheckout, setPaymentCheckout] = useState<FinePaymentCheckout | null>(null);
-  const [qrLoan, setQrLoan] = useState<PickupQrTicketLoan | null>(null);
+  const [qrModal, setQrModal] = useState<{ loan: PickupQrTicketLoan; variant: 'pickup' | 'return' } | null>(null);
   const [paymentBusy, setPaymentBusy] = useState<string | null>(null);
   const renewalRequestInFlight = useRef(false);
   const quietRefreshRef = useRef(false);
@@ -613,14 +614,37 @@ const HistoryPage = () => {
                     {statusLabel[loan.displayStatus] ?? loan.displayStatus}
                   </span>
                   {['Pending', 'Approved'].includes(loan.status) && (
+                    <>
+                      <button
+                        type="button"
+                        className="history-renew-button"
+                        style={{ background: '#ea580c', color: '#ffffff', borderColor: '#ea580c' }}
+                        onClick={() => setQrModal({ loan, variant: 'pickup' })}
+                      >
+                        <QrCode size={14} />
+                        Mã nhận sách
+                      </button>
+                      <button
+                        type="button"
+                        className="history-renew-button"
+                        disabled
+                        title="Mã trả sách sẽ khả dụng sau khi bạn nhận sách tại quầy"
+                        style={{ opacity: 0.55, cursor: 'not-allowed' }}
+                      >
+                        <QrCode size={14} />
+                        Mã trả sách
+                      </button>
+                    </>
+                  )}
+                  {['Borrowed', 'Overdue'].includes(loan.status) && (
                     <button
                       type="button"
                       className="history-renew-button"
-                      style={{ background: '#ea580c', color: '#ffffff', borderColor: '#ea580c' }}
-                      onClick={() => setQrLoan(loan)}
+                      style={{ background: '#0284c7', color: '#ffffff', borderColor: '#0284c7' }}
+                      onClick={() => setQrModal({ loan, variant: 'return' })}
                     >
                       <QrCode size={14} />
-                      Mã nhận sách
+                      Mã trả sách
                     </button>
                   )}
                   {['Borrowed', 'Overdue'].includes(loan.status) && !loan.canRenew && loan.renewalUnavailableReason && (
@@ -751,7 +775,11 @@ const HistoryPage = () => {
           </section>
         </div>
       )}
-      <PickupQrTicketModal loan={qrLoan} onClose={() => setQrLoan(null)} />
+      <PickupQrTicketModal
+        loan={qrModal?.loan ?? null}
+        variant={qrModal?.variant ?? 'pickup'}
+        onClose={() => setQrModal(null)}
+      />
       <HomeFooter />
     </div>
   );

@@ -3,6 +3,7 @@ import { QRCodeCanvas } from 'qrcode.react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
+  ArrowRight,
   BookOpen,
   Bookmark,
   BellRing,
@@ -27,6 +28,7 @@ import { useToast } from '../../../components/ui/useToast';
 import { AnimatedCalendar } from '../../../components/ui/AnimatedCalendar';
 import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import LibrarianPickupQrScannerModal from '../../../components/circulation/LibrarianPickupQrScannerModal';
+import LibrarianReturnQrScannerModal from '../../../components/circulation/LibrarianReturnQrScannerModal';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
 import {
   STATUS_LABELS,
@@ -91,11 +93,6 @@ function dayStart(value: string | null | undefined): number | null {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
-interface ReturnResult extends CirculationLoan {
-  incidentOpened?: boolean;
-  incidentId?: string | null;
-}
-
 function policyIncidentFactor(stats: CirculationStats | null, severity: string): number {
   if (!stats) return 0;
   const factor = severity === 'Light'
@@ -113,8 +110,6 @@ function policyIncidentFee(stats: CirculationStats | null, severity: string, boo
   if (!factor || !Number.isFinite(bookPrice) || (bookPrice ?? 0) <= 0) return 0;
   return Math.round((bookPrice ?? 0) * factor);
 }
-
-const RETURN_INCIDENT_CONDITIONS = ['Light', 'Severe', 'Damaged', 'Lost'];
 
 interface ReservationOption {
   id: string;
@@ -1299,6 +1294,7 @@ export function DirectCheckoutPage() {
           </div>
         </div>
       )}
+      {message && <p className="circ-banner is-ok">{message}</p>}
       {error && <p className="circ-banner is-err">{error}</p>}
       <form className="circ-card circ-direct-form" onSubmit={(event) => void submit(event)}>
         <ReservationAutocomplete
@@ -1355,7 +1351,6 @@ export function DirectCheckoutPage() {
 
 function ReturnView() {
   const headers = useCirculationAuth();
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const { showToast } = useToast();
   const [stats, setStats] = useState<CirculationStats | null>(null);
@@ -1367,19 +1362,12 @@ function ReturnView() {
   const [activeLoans, setActiveLoans] = useState<CirculationLoan[]>([]);
   const [loadingLoans, setLoadingLoans] = useState(false);
   const [loansError, setLoansError] = useState<string | null>(null);
-  const [conditions, setConditions] = useState<Record<string, string>>({});
-  const [returningBarcode, setReturningBarcode] = useState<string | null>(null);
   const [returnMode, setReturnMode] = useState<'reader' | 'barcode' | 'activity'>(params.get('barcode') || params.get('mode') === 'barcode' ? 'barcode' : 'reader');
   const [manualBarcode, setManualBarcode] = useState(params.get('barcode') ?? '');
-  const [manualCondition, setManualCondition] = useState('Good');
-  const [manualPaidNow, setManualPaidNow] = useState(false);
-  const [paidNowState, setPaidNowState] = useState<Record<string, boolean>>({});
-  const [returnNotes, setReturnNotes] = useState<Record<string, string>>({});
-  const [manualNotes, setManualNotes] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [qrReturnOpen, setQrReturnOpen] = useState(false);
+  const [qrInitialCode, setQrInitialCode] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1424,9 +1412,6 @@ function ReturnView() {
   const handleReaderSelect = (reader: ReservationOption) => {
     setSelectedReader(reader);
     setActiveLoans([]);
-    setConditions({});
-    setReturnNotes({});
-    setPaidNowState({});
     setLoansError(null);
     void fetchReaderLoans(reader.id);
   };
@@ -1434,50 +1419,7 @@ function ReturnView() {
   const handleReaderClear = () => {
     setSelectedReader(null);
     setActiveLoans([]);
-    setConditions({});
-    setReturnNotes({});
-    setPaidNowState({});
     setLoansError(null);
-  };
-
-  const returnBook = async (barcode: string, condition: string, notes: string, loanId?: string, paidNow = false) => {
-    if (RETURN_INCIDENT_CONDITIONS.includes(condition) && !notes.trim()) {
-      showToast({ type: 'error', title: 'Thiếu mô tả tình trạng', message: 'Ghi rõ hư hỏng hoặc lý do thất lạc trước khi nhận trả.' });
-      return;
-    }
-    setBusy(true);
-    setReturningBarcode(barcode);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/circulation/return`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ barcode, condition, notes: notes.trim(), loanId, paidNow: paidNow && !RETURN_INCIDENT_CONDITIONS.includes(condition) }),
-      });
-      const json = await parseApiResponse<ApiResult<ReturnResult>>(res);
-      if (!res.ok || !json?.success) throw new Error(json?.error || 'Thao tác trả sách thất bại.');
-      const msg = json.meta?.message || 'Đã ghi nhận trả sách thành công.';
-      if (condition !== 'Good' && json.data?.incidentId) {
-        showToast({ type: 'success', title: 'Đã ghi nhận tình trạng sách', message: 'Đang mở hồ sơ sự cố để thủ thư xác minh.' });
-        navigate(`/librarian/circulation/incidents/${json.data.incidentId}`);
-        return;
-      }
-      setMessage(msg);
-      showToast({ type: 'success', title: 'Trả sách thành công', message: msg });
-      await load();
-      if (selectedReader) {
-        await fetchReaderLoans(selectedReader.id);
-      }
-      setManualBarcode(''); setManualNotes(''); setManualPaidNow(false);
-    } catch (err) {
-      const msg = errorMessage(err, 'Thao tác trả sách thất bại.');
-      setError(msg);
-      showToast({ type: 'error', title: 'Thao tác thất bại', message: msg });
-    } finally {
-      setBusy(false);
-      setReturningBarcode(null);
-    }
   };
 
   return (
@@ -1485,21 +1427,58 @@ function ReturnView() {
       <Chrome tab="return" stats={stats} loading={loading} />
       <div className="circ-toolbar-end">
         <span />
-        <button type="button" className="circ-btn" disabled={loading || busy} onClick={() => void load()}>
+        <button type="button" className="circ-btn" disabled={loading} onClick={() => void load()}>
           {loading ? <LoaderCircle className="spin" size={14} /> : <RefreshCw size={14} />}
           {loading ? 'Đang tải...' : 'Làm mới'}
         </button>
       </div>
-      {message && <p className="circ-banner is-ok">{message}</p>}
       {error && <p className="circ-banner is-err">{error}</p>}
+
+      <div className="circ-action-hero-grid">
+        <button
+          type="button"
+          className={`circ-action-hero-card circ-action-hero-card--qr${qrReturnOpen ? ' is-active' : ''}`}
+          onClick={() => {
+            setQrInitialCode('');
+            setQrReturnOpen(true);
+          }}
+        >
+          <div className="circ-action-hero-left">
+            <span className="circ-action-hero-icon circ-action-hero-icon--qr">
+              <QrCode size={22} />
+            </span>
+            <div>
+              <h3 className="circ-action-hero-title">Quét mã QR trả sách</h3>
+              <p className="circ-action-hero-sub">Quét mã trả sách để tự kiểm tra quá hạn và xác nhận trả</p>
+            </div>
+          </div>
+          <ArrowRight size={18} color="#ea580c" />
+        </button>
+
+        <button
+          type="button"
+          className={`circ-action-hero-card circ-action-hero-card--manual${returnMode !== 'activity' ? ' is-active' : ''}`}
+          onClick={() => setReturnMode('reader')}
+        >
+          <div className="circ-action-hero-left">
+            <span className="circ-action-hero-icon circ-action-hero-icon--manual">
+              <BookOpen size={22} />
+            </span>
+            <div>
+              <h3 className="circ-action-hero-title">Trả sách thủ công</h3>
+              <p className="circ-action-hero-sub">Tìm theo tên độc giả, MSSV, email hoặc nhập trực tiếp mã vạch</p>
+            </div>
+          </div>
+          <ArrowRight size={18} color="#64748b" />
+        </button>
+      </div>
 
       <WorkflowTabs
         label="Nội dung trả sách"
-        value={returnMode}
-        onChange={(value) => setReturnMode(value as 'reader' | 'barcode' | 'activity')}
+        value={returnMode === 'barcode' ? 'reader' : returnMode}
+        onChange={(value) => setReturnMode(value as 'reader' | 'activity')}
         tabs={[
-          { value: 'reader', label: 'Trả theo độc giả' },
-          { value: 'barcode', label: 'Trả nhanh theo mã vạch' },
+          { value: 'reader', label: 'Trả sách thủ công' },
           { value: 'activity', label: 'Giao dịch gần đây', count: activity.length },
         ]}
       />
@@ -1531,200 +1510,148 @@ function ReturnView() {
       ) : <div className="circ-card circ-return-panel" id={`circ-panel-${returnMode}`} role="tabpanel" aria-labelledby={`circ-tab-${returnMode}`} tabIndex={0}>
         <div className="circ-return-section-header">
           <div>
-            <h2>Trả sách</h2>
-            <p>Ghi nhận trả sách và kiểm tra tình trạng bản sao, đối chiếu tính toán phí phạt quá hạn hoặc bồi thường.</p>
+            <h2>Trả sách thủ công</h2>
+            <p>Tra cứu theo độc giả hoặc nhập trực tiếp mã vạch / mã phiếu để kiểm tra tình trạng sách và xác nhận trả.</p>
           </div>
         </div>
 
-        {returnMode === 'reader' ? (
-          <>
-            {/* Chọn độc giả; tình trạng được xác nhận riêng cho từng cuốn sách bên dưới. */}
-            <div className="circ-return-reader-grid circ-return-reader-grid--reader">
-              <div className="circ-return-reader-search">
-                <ReservationAutocomplete
-                  label="Nhập tên độc giả, mã thẻ hoặc MSSV"
-                  placeholder="Tìm theo họ tên, mã sinh viên (ví dụ SE1...), email..."
-                  endpoint="reader"
-                  value={readerSearch}
-                  selected={selectedReader}
-                  onChange={setReaderSearch}
-                  onSelect={(opt) => {
-                    handleReaderSelect(opt);
-                    setReaderSearch(opt.label);
-                  }}
-                  onClear={() => {
-                    handleReaderClear();
-                    setReaderSearch('');
-                  }}
-                />
-              </div>
+        <div className="circ-return-reader-grid">
+          <div className="circ-return-reader-search">
+            <ReservationAutocomplete
+              label="Nhập tên độc giả, mã thẻ hoặc MSSV"
+              placeholder="Tìm theo họ tên, mã sinh viên (ví dụ SE1...), email..."
+              endpoint="reader"
+              value={readerSearch}
+              selected={selectedReader}
+              onChange={setReaderSearch}
+              onSelect={(opt) => {
+                handleReaderSelect(opt);
+                setReaderSearch(opt.label);
+              }}
+              onClear={() => {
+                handleReaderClear();
+                setReaderSearch('');
+              }}
+            />
+          </div>
 
-            </div>
-
-            {/* Khối quy tắc tính phạt */}
-            <div className="circ-return-policy-box">
-              <div className="circ-policy-item">
-                <strong>Quy định phạt quá hạn:</strong>
-                <span>Trễ hạn tính phạt {stats?.suggestedFinePerDay ? `${formatMoney(stats.suggestedFinePerDay)}/ngày` : 'theo chính sách thư viện'}.</span>
-              </div>
-              <div className="circ-policy-item">
-                <strong>Sự cố Hư hỏng & Thất lạc:</strong>
-                <span>Sách hư hỏng hoặc mất sẽ tự động lập hồ sơ chuyển qua mục <strong>Quá hạn & Sự cố</strong> để xác nhận bồi thường.</span>
-              </div>
-            </div>
-
-            {/* Danh sách sách độc giả đang mượn */}
-            {selectedReader && (
-              <div className="circ-reader-loans-panel">
-                <div className="circ-reader-loans-header">
-                  <h3>
-                    <BookOpen size={16} />
-                    Sách đang mượn ({activeLoans.length})
-                  </h3>
-                  <span>Độc giả: <strong>{selectedReader.label}</strong> {selectedReader.detail && `· ${selectedReader.detail}`}</span>
-                </div>
-
-                {loadingLoans ? (
-                  <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang kiểm tra sách độc giả đang mượn...</p>
-                ) : loansError ? (
-                  <p className="circ-banner is-err">{loansError}</p>
-                ) : activeLoans.length === 0 ? (
-                  <div className="circ-no-loans-box">
-                    <Check size={18} />
-                    <div>
-                      <strong>Độc giả hiện không có sách nào đang mượn.</strong>
-                      <p>Tất cả sách trước đó đã được hoàn trả đầy đủ vào thư viện.</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="circ-active-loans-grid">
-                    {activeLoans.map((loan) => {
-                      const cond = conditions[loan.id] || 'Good';
-                      const isProcessing = busy && returningBarcode === loan.barcode;
-                      return (
-                        <article className="circ-active-loan-card" key={loan.id}>
-                          <div className="circ-loan-card-info">
-                            <h4>{loan.bookTitle}</h4>
-                            <div className="circ-loan-card-meta">
-                              <span>Mã vạch: <strong>{loan.barcode}</strong></span>
-                              <span>Mượn: {formatDate(loan.borrowDate)}</span>
-                              <span>Hạn trả: <strong>{formatDateTime(loan.dueDate)}</strong></span>
-                            </div>
-                            <div className="circ-loan-card-status">
-                              <span className={`circ-badge is-${loan.status.toLowerCase()}`}>
-                                {loan.status === 'Overdue' ? `Quá hạn ${loan.overdueDays} ngày` : 'Đang mượn'}
-                              </span>
-                              {loan.overdueDays > 0 && loan.createdFineAmount ? (
-                                <span className="circ-fine-tag">Phí quá hạn: {formatMoney(loan.createdFineAmount)}</span>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          <div className="circ-loan-card-action">
-                            <label className="circ-condition-select">
-                              <span>Tình trạng khi trả:</span>
-                              <select
-                                value={cond}
-                                disabled={busy}
-                                onChange={(e) => setConditions((prev) => ({ ...prev, [loan.id]: e.target.value }))}
-                              >
-                                <option value="Good">Bình thường (đạt tiêu chuẩn)</option>
-                                <option value="Light">Hư hỏng nhẹ</option>
-                                <option value="Severe">Hư hỏng nặng</option>
-                                <option value="Lost">Thất lạc (mất sách)</option>
-                              </select>
-                            </label>
-                            <label className="circ-field">Mô tả tình trạng / ghi chú<textarea rows={2} maxLength={2000} disabled={busy} value={returnNotes[loan.id] || ''} onChange={event => setReturnNotes(previous => ({ ...previous, [loan.id]: event.target.value }))} placeholder={RETURN_INCIDENT_CONDITIONS.includes(cond) ? 'Bắt buộc: mô tả hư hỏng hoặc lý do thất lạc' : 'Ghi chú nhận trả (nếu có)'} /></label>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.825rem', color: '#4b5563', cursor: 'pointer' }}>
-                              <input
-                                type="checkbox"
-                                disabled={busy || RETURN_INCIDENT_CONDITIONS.includes(cond)}
-                                checked={!RETURN_INCIDENT_CONDITIONS.includes(cond) && (paidNowState[loan.id] ?? false)}
-                                onChange={(e) => setPaidNowState(prev => ({ ...prev, [loan.id]: e.target.checked }))}
-                              />
-                              <span>Tôi đã nhận tiền mặt cho phí quá hạn (không gồm bồi thường)</span>
-                            </label>
-                            <button
-                              type="button"
-                              className="circ-btn circ-btn--primary"
-                              disabled={busy}
-                              onClick={() => void returnBook(loan.barcode, cond, returnNotes[loan.id] || '', loan.id, paidNowState[loan.id] ?? false)}
-                            >
-                              {isProcessing ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
-                              {isProcessing ? 'Đang ghi nhận...' : 'Ghi nhận trả sách'}
-                            </button>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          /* Trả nhanh theo mã vạch bản sao */
           <form
-            className="circ-barcode-return-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (manualBarcode.trim()) void returnBook(manualBarcode.trim(), manualCondition, manualNotes, undefined, manualPaidNow);
+              if (!manualBarcode.trim()) return;
+              setQrInitialCode(manualBarcode.trim());
+              setQrReturnOpen(true);
             }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
           >
-            <div className="circ-return-reader-grid">
-              <label className="circ-field">
-                <span>Mã vạch sách cần trả</span>
+            <label className="circ-field" style={{ margin: 0 }}>
+              <span>Hoặc nhập mã vạch sách / mã phiếu / mã trả sách</span>
+              <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   value={manualBarcode}
                   onChange={(e) => setManualBarcode(e.target.value)}
-                  placeholder="Quét hoặc nhập mã bản sao (ví dụ py01-01)"
-                  autoFocus
+                  placeholder="VD: py01-01, PM99B9FF hoặc SLRT-..."
                 />
-              </label>
-              <label className="circ-field circ-return-condition-field">
-                <span>Tình trạng khi trả</span>
-                <select value={manualCondition} onChange={(e) => setManualCondition(e.target.value)}>
-                  <option value="Good">Bình thường (đạt tiêu chuẩn)</option>
-                  <option value="Light">Hư hỏng nhẹ</option>
-                  <option value="Severe">Hư hỏng nặng</option>
-                  <option value="Lost">Thất lạc (mất sách)</option>
-                </select>
-              </label></div>
-
-            <div className="circ-return-policy-box">
-              <div className="circ-policy-item">
-                <strong>Quy định phạt quá hạn:</strong>
-                <span>Trễ hạn tính phạt {stats?.suggestedFinePerDay ? `${formatMoney(stats.suggestedFinePerDay)}/ngày` : 'theo chính sách thư viện'}.</span>
+                <button
+                  type="submit"
+                  className="circ-btn circ-btn--primary"
+                  disabled={!manualBarcode.trim()}
+                  style={{ whiteSpace: 'nowrap' }}
+                >
+                  <Search size={14} /> Kiểm tra
+                </button>
               </div>
-              <div className="circ-policy-item">
-                <strong>Sự cố Hư hỏng & Thất lạc:</strong>
-                <span>Sách hư hỏng hoặc mất sẽ tự động lập hồ sơ chuyển qua mục <strong>Quá hạn & Sự cố</strong> để xác nhận bồi thường.</span>
-              </div>
-            </div>
-
-            <label className="circ-field">Mô tả tình trạng / ghi chú<textarea rows={3} maxLength={2000} value={manualNotes} onChange={event => setManualNotes(event.target.value)} placeholder="Bắt buộc khi báo hỏng hoặc thất lạc" /></label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', cursor: 'pointer', marginBottom: '1rem' }}>
-              <input
-                type="checkbox"
-                disabled={busy || RETURN_INCIDENT_CONDITIONS.includes(manualCondition)}
-                checked={!RETURN_INCIDENT_CONDITIONS.includes(manualCondition) && manualPaidNow}
-                onChange={(e) => setManualPaidNow(e.target.checked)}
-              />
-              <span>Tôi đã nhận tiền mặt cho phí quá hạn (không gồm bồi thường)</span>
             </label>
-            <div className="circ-return-actions-row">
-              <button
-                type="submit"
-                className="circ-btn circ-btn--primary"
-                disabled={busy || !manualBarcode.trim()}
-              >
-                {busy ? <LoaderCircle className="spin" size={14} /> : <RotateCcw size={14} />}
-                {busy ? 'Đang ghi nhận...' : 'Ghi nhận trả sách'}
-              </button>
-            </div>
           </form>
+        </div>
+
+        <div className="circ-return-policy-box">
+          <div className="circ-policy-item">
+            <strong>Tự động nhận diện quá hạn:</strong>
+            <span>Trả đúng hạn mặc định <strong>Bình thường</strong>; trả muộn tự chuyển <strong>Quá hạn</strong> và tính phạt {stats?.suggestedFinePerDay ? `${formatMoney(stats.suggestedFinePerDay)}/ngày` : 'theo chính sách'}.</span>
+          </div>
+          <div className="circ-policy-item">
+            <strong>Hư hỏng nhẹ / Hư hỏng nặng:</strong>
+            <span>Thủ thư chọn mức độ hư hỏng thực tế và nhập số tiền bồi thường tương ứng trước khi bấm <strong>Xác nhận trả sách</strong>.</span>
+          </div>
+        </div>
+
+        {selectedReader && (
+          <div className="circ-reader-loans-panel">
+            <div className="circ-reader-loans-header">
+              <h3>
+                <BookOpen size={16} />
+                Sách đang mượn ({activeLoans.length})
+              </h3>
+              <span>Độc giả: <strong>{selectedReader.label}</strong> {selectedReader.detail && `· ${selectedReader.detail}`}</span>
+            </div>
+
+            {loadingLoans ? (
+              <p className="circ-empty"><LoaderCircle className="spin" size={16} /> Đang kiểm tra sách độc giả đang mượn...</p>
+            ) : loansError ? (
+              <p className="circ-banner is-err">{loansError}</p>
+            ) : activeLoans.length === 0 ? (
+              <div className="circ-no-loans-box">
+                <Check size={18} />
+                <div>
+                  <strong>Độc giả hiện không có sách nào đang mượn.</strong>
+                  <p>Tất cả sách trước đó đã được hoàn trả đầy đủ vào thư viện.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="circ-active-loans-grid">
+                {activeLoans.map((loan) => (
+                  <article className="circ-active-loan-card" key={loan.id}>
+                    <div className="circ-loan-card-info">
+                      <h4>{loan.bookTitle}</h4>
+                      <div className="circ-loan-card-meta">
+                        <span>Mã vạch: <strong>{loan.barcode}</strong></span>
+                        <span>Mã phiếu: <strong>{loan.code}</strong></span>
+                        <span>Mượn: {formatDate(loan.borrowDate)}</span>
+                        <span>Hạn trả: <strong>{formatDateTime(loan.dueDate)}</strong></span>
+                      </div>
+                      <div className="circ-loan-card-status">
+                        <span className={`circ-badge is-${loan.status.toLowerCase()}`}>
+                          {loan.status === 'Overdue' ? `Quá hạn ${loan.overdueDays} ngày` : 'Đang mượn'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="circ-loan-card-action">
+                      <button
+                        type="button"
+                        className="circ-btn circ-btn--primary"
+                        onClick={() => {
+                          setQrInitialCode(loan.barcode || loan.code);
+                          setQrReturnOpen(true);
+                        }}
+                      >
+                        <RotateCcw size={14} /> Kiểm tra &amp; Xác nhận trả sách
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>}
+
+      <LibrarianReturnQrScannerModal
+        open={qrReturnOpen}
+        initialCode={qrInitialCode}
+        onClose={() => {
+          setQrReturnOpen(false);
+          setQrInitialCode('');
+        }}
+        onConfirmed={() => {
+          void load();
+          if (selectedReader) {
+            handleReaderSelect(selectedReader);
+          }
+          setManualBarcode('');
+        }}
+      />
     </section>
   );
 }

@@ -8,16 +8,19 @@ export interface PickupQrTicketLoan {
   code: string;
   bookTitle: string;
   barcode: string;
+  borrowDate?: string | null;
   pickupAt: string | null;
   dueDate: string | null;
   status: string;
   readerName?: string;
   studentId?: string | null;
   pickupQrToken?: string | null;
+  returnQrToken?: string | null;
 }
 
 interface Props {
   loan: PickupQrTicketLoan | null;
+  variant?: 'pickup' | 'return';
   subtitle?: string;
   secondaryLabel?: string;
   onSecondaryAction?: () => void;
@@ -59,6 +62,7 @@ function formatDateTime(value: string | null) {
 
 const PickupQrTicketModal: React.FC<Props> = ({
   loan,
+  variant = 'pickup',
   subtitle,
   secondaryLabel,
   onSecondaryAction,
@@ -77,7 +81,8 @@ const PickupQrTicketModal: React.FC<Props> = ({
 
   if (!loan) return null;
 
-  const qrValue = loan.pickupQrToken || loan.code;
+  const isReturn = variant === 'return';
+  const qrValue = isReturn ? (loan.returnQrToken || loan.code) : (loan.pickupQrToken || loan.code);
 
   const handleDownloadPng = () => {
     const canvas = qrWrapRef.current?.querySelector('canvas');
@@ -85,7 +90,7 @@ const PickupQrTicketModal: React.FC<Props> = ({
     const url = canvas.toDataURL('image/png');
     const link = document.createElement('a');
     link.href = url;
-    link.download = `SmartLibrary-QR-${loan.code}.png`;
+    link.download = `SmartLibrary-${isReturn ? 'ReturnQR' : 'PickupQR'}-${loan.code}.png`;
     link.click();
   };
 
@@ -97,15 +102,15 @@ const PickupQrTicketModal: React.FC<Props> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="pqr-shell" role="dialog" aria-modal="true" aria-label="Mã QR nhận sách">
-        <button type="button" className="pqr-close" onClick={onClose} aria-label="Đóng mã nhận sách">
+      <div className="pqr-shell" role="dialog" aria-modal="true" aria-label={isReturn ? 'Mã QR trả sách' : 'Mã QR nhận sách'}>
+        <button type="button" className="pqr-close" onClick={onClose} aria-label="Đóng mã QR">
           <X size={18} />
         </button>
 
         <div className="pqr-ticket">
-          <div className="pqr-header">
-            <div className="pqr-header-sub">SMARTLIBRARY FPT · VÉ NHẬN SÁCH</div>
-            <h2 className="pqr-header-title">MÃ QR NHẬN SÁCH</h2>
+          <div className={`pqr-header${isReturn ? ' pqr-header--return' : ''}`}>
+            <div className="pqr-header-sub">{isReturn ? 'SMARTLIBRARY FPT · VÉ TRẢ SÁCH' : 'SMARTLIBRARY FPT · VÉ NHẬN SÁCH'}</div>
+            <h2 className="pqr-header-title">{isReturn ? 'MÃ QR TRẢ SÁCH' : 'MÃ QR NHẬN SÁCH'}</h2>
           </div>
 
           <div className="pqr-qr-wrap" ref={qrWrapRef}>
@@ -126,8 +131,8 @@ const PickupQrTicketModal: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="pqr-code-strip">
-            <div className="pqr-code-label">Mã nhận sách (quét 1 lần duy nhất)</div>
+          <div className={`pqr-code-strip${isReturn ? ' pqr-code-strip--return' : ''}`}>
+            <div className="pqr-code-label">{isReturn ? 'Mã trả sách (quét 1 lần duy nhất)' : 'Mã nhận sách (quét 1 lần duy nhất)'}</div>
             <div className="pqr-code-value">{qrValue}</div>
           </div>
 
@@ -143,30 +148,47 @@ const PickupQrTicketModal: React.FC<Props> = ({
                 <span>Mã bản sao</span>
                 <strong>{loan.barcode}</strong>
               </div>
-              <div className="pqr-info-cell pqr-info-cell--full">
-                <span>Lịch đến nhận sách</span>
-                <strong>{formatPickupSchedule(loan.pickupAt)}</strong>
-              </div>
-              {loan.readerName && (
-                <div className="pqr-info-cell">
-                  <span>Độc giả</span>
-                  <strong>{loan.readerName}</strong>
-                </div>
+              {isReturn ? (
+                <>
+                  <div className="pqr-info-cell">
+                    <span>Ngày mượn</span>
+                    <strong>{formatDateTime(loan.borrowDate ?? null)}</strong>
+                  </div>
+                  <div className="pqr-info-cell">
+                    <span>Hạn trả sách</span>
+                    <strong>{formatDateTime(loan.dueDate)}</strong>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="pqr-info-cell pqr-info-cell--full">
+                    <span>Lịch đến nhận sách</span>
+                    <strong>{formatPickupSchedule(loan.pickupAt)}</strong>
+                  </div>
+                  {loan.readerName && (
+                    <div className="pqr-info-cell">
+                      <span>Độc giả</span>
+                      <strong>{loan.readerName}</strong>
+                    </div>
+                  )}
+                  <div className={`pqr-info-cell${loan.readerName ? '' : ' pqr-info-cell--full'}`}>
+                    <span>Hạn trả dự kiến</span>
+                    <strong>{formatDateTime(loan.dueDate)}</strong>
+                  </div>
+                </>
               )}
-              <div className={`pqr-info-cell${loan.readerName ? '' : ' pqr-info-cell--full'}`}>
-                <span>Hạn trả dự kiến</span>
-                <strong>{formatDateTime(loan.dueDate)}</strong>
-              </div>
             </div>
 
             <p className="pqr-notice">
-              Xuất trình mã QR này tại quầy để thủ thư quét nhận sách. Nếu đến muộn quá khung giờ hẹn, đơn sẽ tự hủy và mã QR mất hiệu lực.
+              {isReturn
+                ? 'Xuất trình mã QR này cùng sách tại quầy thư viện để thủ thư quét kiểm tra tình trạng và xác nhận trả sách.'
+                : 'Xuất trình mã QR này tại quầy để thủ thư quét nhận sách. Nếu đến muộn quá khung giờ hẹn, đơn sẽ tự hủy và mã QR mất hiệu lực.'}
             </p>
           </div>
         </div>
 
         <div className="pqr-actions">
-          <button type="button" className="pqr-btn pqr-btn--primary" onClick={handleDownloadPng}>
+          <button type="button" className={`pqr-btn ${isReturn ? 'pqr-btn--return' : 'pqr-btn--primary'}`} onClick={handleDownloadPng}>
             <Download size={16} /> Tải ảnh QR (PNG)
           </button>
           <button
