@@ -112,8 +112,23 @@
 .book-detail-reservation-banner.is-pending .book-detail-reservation-banner__icon { color: #2563eb; }
 .book-detail-reservation-banner.is-approval { background: #fffbeb; border-color: #fde68a; color: #92400e; }
 .book-detail-reservation-banner.is-approval .book-detail-reservation-banner__icon { color: #d97706; }
-.book-detail-reservation-banner.is-ready { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+.book-detail-reservation-banner.is-ready { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; align-items: center; }
 .book-detail-reservation-banner.is-ready .book-detail-reservation-banner__icon { color: #059669; }
+.book-detail-reservation-banner__qr {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid #a7f3d0;
+  background: #fff;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 700;
+}
 .book-detail-reservation-banner.is-blocked { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
 .book-detail-reservation-banner.is-blocked .book-detail-reservation-banner__icon { color: #dc2626; }
 .book-review-star-picker { display: flex; align-items: center; gap: 3px; }

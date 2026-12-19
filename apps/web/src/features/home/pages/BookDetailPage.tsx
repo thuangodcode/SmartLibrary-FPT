@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Clock3, Globe2, MapPin, MessageSquareText, Star, UserRound, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useToast } from '../../../components/ui/useToast';
@@ -51,6 +52,7 @@ interface PickupSchedule {
 interface MyBookReservation {
   id: string;
   bookId: string;
+  qrCode?: string;
   status: string;
   queuePosition?: number | null;
   missCount?: number;
@@ -161,8 +163,17 @@ function BookReservationStatusNotes({
             <strong>Sách đã sẵn sàng để nhận</strong>
             <p>
               Bản sao đang được giữ riêng cho bạn trong 48 giờ đến{' '}
-              {new Date(reservation.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}. Nếu không thể nhận, hãy bấm “Từ chối nhận sách” để chuyển lượt ngay cho người tiếp theo.
+              {new Date(reservation.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}. Đưa mã QR bên cạnh cho thủ thư tại quầy để nhận sách, hoặc bấm “Từ chối nhận sách” nếu không thể nhận.
             </p>
+          </div>
+          <div className="book-detail-reservation-banner__qr" title={reservation.qrCode || `SMARTLIB:RES:${reservation.id}`}>
+            <QRCodeSVG
+              value={reservation.qrCode || `SMARTLIB:RES:${reservation.id}`}
+              size={96}
+              level="M"
+              marginSize={2}
+            />
+            <span>QR nhận sách</span>
           </div>
         </div>
       )}

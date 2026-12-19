@@ -148,9 +148,9 @@ export default function ReaderReservations({ token, revision }: { token: string 
           {status === 'cancelled' && item.cancelReason && <span>Lý do hủy: {item.cancelReason}</span>}
         </div>
         <div className="history-record-actions">
-          {active && (
+          {isReady && (
             <button type="button" className="history-renew-button" onClick={() => setQrItem(item)}>
-              <QrCode size={14} /> Mã QR
+              <QrCode size={14} /> Mã QR nhận sách
             </button>
           )}
           <Link className="history-renew-button" to={`/books/${item.bookId}`}>{isReady ? 'Nhận sách ngay' : 'Xem sách'}</Link>
