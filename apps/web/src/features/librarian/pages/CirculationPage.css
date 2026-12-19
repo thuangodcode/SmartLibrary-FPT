@@ -116,6 +116,8 @@
 .circ-stat--overdue > span { color: #1d4ed8; background: #dbeafe; }
 .circ-stat--fine { background: #fff1f2; }
 .circ-stat--fine > span { color: #be123c; background: #ffe4e6; }
+.circ-stats--overdue .circ-stat { min-height: 108px; padding: 16px; }
+.circ-stats--overdue .circ-stat--fine { display: flex; }
 
 /* Scope icon and headline styles to their own elements, not nested fee rows. */
 .circ-stat > div { min-width: 0; flex: 1; }

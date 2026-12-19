@@ -11,6 +11,7 @@ import {
   Globe,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   PackageCheck,
   Plus,
   RefreshCw,
@@ -37,6 +38,8 @@ interface ApiEnvelope<T> {
 
 interface AcquisitionSummary {
   totalCount: number;
+  booksReceivedThisMonth: number;
+  approvedCostThisMonthVnd: number;
   pendingApprovalCount: number;
   receivingCount: number;
   completedCount: number;
@@ -222,6 +225,30 @@ interface DraftItem {
   notes: string;
 }
 
+interface DemoAcquisitionSample {
+  id: string;
+  requestTitle: string;
+  bookTitle: string;
+  author: string;
+  isbn: string;
+  publisher: string;
+  year: number;
+  quantity: number;
+  unitPrice: number;
+  language: string;
+  priority: 'Normal' | 'High' | 'Urgent';
+  source: 'Domestic' | 'Foreign';
+  channel: SupplierOption['channel'];
+  currency: 'VND' | 'USD' | 'EUR' | 'GBP';
+  exchangeRate: number;
+  shippingFee: number;
+  taxFee: number;
+  reason: string;
+  type: 'Purchase' | 'Donation';
+  donorName: string;
+  country: string;
+}
+
 const STATUS_LABELS: Record<string, string> = {
   Draft: 'Bản nháp',
   PendingApproval: 'Chờ duyệt',
@@ -283,6 +310,7 @@ const formatPreciseDateTime = (iso?: string | null) => {
 };
 
 const ACQUISITION_PAGE_SIZE = 10;
+const DEMO_SAMPLE_STORAGE_KEY = 'smartlibrary-used-acquisition-demo-samples-v2';
 
 const emptyDraftItem = (): DraftItem => ({
   bookId: '',
@@ -300,6 +328,46 @@ const emptyDraftItem = (): DraftItem => ({
   unitPrice: 120000,
   notes: '',
 });
+
+const normalizeBookSearch = (value: string) => value
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .replace(/đ/gi, 'd')
+  .toLocaleLowerCase('vi')
+  .trim();
+
+const DEMO_ACQUISITION_SAMPLES: DemoAcquisitionSample[] = [
+  { id: 'demo-01', requestTitle: 'Bổ sung sách về đô thị bền vững', bookTitle: 'Thành phố biết thở: thiết kế đô thị cho tương lai', author: 'Lê An Nhiên', isbn: '9786043982101', publisher: 'Tri Thức Mở', year: 2025, quantity: 12, unitPrice: 186000, language: 'vi', priority: 'High', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 45000, taxFee: 0, reason: 'Phục vụ học phần quy hoạch xanh và phát triển đô thị.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-02', requestTitle: 'Tủ sách dữ liệu khí hậu', bookTitle: 'Reading Climate: A Field Guide to Local Data', author: 'Mira Solberg', isbn: '9780262048125', publisher: 'Northwind Academic', year: 2024, quantity: 8, unitPrice: 34, language: 'en', priority: 'Normal', source: 'Foreign', channel: 'PublisherWebsite', currency: 'USD', exchangeRate: 25450, shippingFee: 12, taxFee: 0, reason: 'Bổ sung tài liệu tham khảo cho nhóm nghiên cứu môi trường.', type: 'Purchase', donorName: '', country: 'Hoa Kỳ' },
+  { id: 'demo-03', requestTitle: 'Sách kỹ năng lưu trữ ký ức số', bookTitle: 'Kho lưu trữ của ngày mai', author: 'Phạm Minh Khuê', isbn: '9786043982118', publisher: 'Mạch Nguồn', year: 2026, quantity: 15, unitPrice: 142000, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 30000, taxFee: 0, reason: 'Độc giả ngành truyền thông thường xuyên tra cứu chủ đề lưu trữ số.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-04', requestTitle: 'Tài liệu nhập môn thiết kế âm thanh', bookTitle: 'Sound Sketches for Small Studios', author: 'Noah Bell', isbn: '9781916214073', publisher: 'Copper Finch Press', year: 2023, quantity: 6, unitPrice: 28, language: 'en', priority: 'High', source: 'Foreign', channel: 'EcommerceWebsite', currency: 'GBP', exchangeRate: 32300, shippingFee: 9, taxFee: 2, reason: 'Phục vụ phòng lab sản xuất podcast và nội dung số.', type: 'Purchase', donorName: '', country: 'Vương quốc Anh' },
+  { id: 'demo-05', requestTitle: 'Tặng bộ sách vườn trường', bookTitle: 'Khu vườn nhỏ của những ý tưởng lớn', author: 'Nguyễn Lam Chi', isbn: '9786043982125', publisher: 'Lá Non', year: 2025, quantity: 20, unitPrice: 0, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 0, taxFee: 0, reason: 'Tặng cho chương trình đọc sách và chăm sóc vườn sinh thái.', type: 'Donation', donorName: 'Câu lạc bộ Cựu sinh viên FPT Green', country: 'Việt Nam' },
+  { id: 'demo-06', requestTitle: 'Mở rộng tài liệu về vật liệu tuần hoàn', bookTitle: 'Second Life Materials: Making More with Less', author: 'Aiko Tanaka', isbn: '9784802512438', publisher: 'Kogane Design Books', year: 2024, quantity: 7, unitPrice: 22, language: 'ja', priority: 'Urgent', source: 'Foreign', channel: 'Intermediary', currency: 'USD', exchangeRate: 25450, shippingFee: 8, taxFee: 1, reason: 'Bổ sung tài liệu cho đồ án thiết kế sản phẩm tuần hoàn.', type: 'Purchase', donorName: '', country: 'Nhật Bản' },
+  { id: 'demo-07', requestTitle: 'Bổ sung sách kể chuyện bằng bản đồ', bookTitle: 'Bản đồ kể chuyện: từ dữ liệu đến trải nghiệm', author: 'Vũ Hải Đăng', isbn: '9786043982132', publisher: 'Đường Chân Trời', year: 2026, quantity: 10, unitPrice: 215000, language: 'vi', priority: 'High', source: 'Domestic', channel: 'PublisherWebsite', currency: 'VND', exchangeRate: 1, shippingFee: 25000, taxFee: 0, reason: 'Hỗ trợ môn trực quan hóa dữ liệu và thiết kế trải nghiệm.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-08', requestTitle: 'Tủ sách tư duy hệ thống', bookTitle: 'Small Systems, Unexpected Futures', author: 'Rafael Costa', isbn: '9781788169242', publisher: 'Juniper House', year: 2022, quantity: 9, unitPrice: 24, language: 'en', priority: 'Normal', source: 'Foreign', channel: 'EcommerceWebsite', currency: 'EUR', exchangeRate: 27800, shippingFee: 14, taxFee: 0, reason: 'Độc giả cần thêm ví dụ ứng dụng tư duy hệ thống trong quản lý.', type: 'Purchase', donorName: '', country: 'Đức' },
+  { id: 'demo-09', requestTitle: 'Sách thực hành làm phim tài liệu ngắn', bookTitle: 'Một phút trước ống kính', author: 'Đặng Ngọc Hà', isbn: '9786043982149', publisher: 'Bụi Studio Books', year: 2025, quantity: 11, unitPrice: 168000, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 35000, taxFee: 0, reason: 'Phục vụ câu lạc bộ phim và môn kể chuyện đa phương tiện.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-10', requestTitle: 'Tặng sách khoa học vui cho thiếu nhi', bookTitle: 'Những câu hỏi bay qua mái nhà', author: 'Trần Nhật Vy', isbn: '9786043982156', publisher: 'Mầm Sáng', year: 2024, quantity: 18, unitPrice: 0, language: 'vi', priority: 'High', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 0, taxFee: 0, reason: 'Tặng cho ngày hội đọc sách cộng đồng cuối học kỳ.', type: 'Donation', donorName: 'Nhóm thiện nguyện Mỗi Trang Sách', country: 'Việt Nam' },
+  { id: 'demo-11', requestTitle: 'Bổ sung cẩm nang thiết kế dịch vụ', bookTitle: 'Service Blueprints for Everyday Problems', author: 'Clara Jensen', isbn: '9789462087898', publisher: 'Studio Fieldnotes', year: 2025, quantity: 5, unitPrice: 39, language: 'en', priority: 'Urgent', source: 'Foreign', channel: 'PublisherWebsite', currency: 'EUR', exchangeRate: 27800, shippingFee: 11, taxFee: 3, reason: 'Dùng cho workshop cải tiến hành trình người dùng thư viện.', type: 'Purchase', donorName: '', country: 'Pháp' },
+  { id: 'demo-12', requestTitle: 'Sách chuyên đề nông nghiệp thông minh', bookTitle: 'Canh tác chính xác cho trang trại nhỏ', author: 'Đỗ Quang Phúc', isbn: '9786043982163', publisher: 'Nông Nghiệp Mới', year: 2023, quantity: 13, unitPrice: 124000, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 40000, taxFee: 0, reason: 'Bổ sung tài liệu liên ngành công nghệ và nông nghiệp.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-13', requestTitle: 'Tặng bộ sách nghệ thuật gấp giấy', bookTitle: 'Paper Worlds: Origami Beyond the Crane', author: 'Yuna Mori', isbn: '9784416623171', publisher: 'Hoshi Craft', year: 2021, quantity: 10, unitPrice: 0, language: 'ja', priority: 'Normal', source: 'Foreign', channel: 'Intermediary', currency: 'VND', exchangeRate: 1, shippingFee: 0, taxFee: 0, reason: 'Tặng cho không gian sáng tạo và hoạt động thủ công cuối tuần.', type: 'Donation', donorName: 'Cựu sinh viên FPT tại Tokyo', country: 'Nhật Bản' },
+  { id: 'demo-14', requestTitle: 'Tủ sách an toàn số cho gia đình', bookTitle: 'Không gian mạng an toàn từ những điều nhỏ', author: 'Lương Bảo Trâm', isbn: '9786043982170', publisher: 'Nhịp Số', year: 2026, quantity: 16, unitPrice: 99000, language: 'vi', priority: 'High', source: 'Domestic', channel: 'PublisherWebsite', currency: 'VND', exchangeRate: 1, shippingFee: 20000, taxFee: 0, reason: 'Phục vụ hoạt động hướng dẫn kỹ năng số cho sinh viên năm nhất.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-15', requestTitle: 'Tài liệu về bảo tồn ngôn ngữ địa phương', bookTitle: 'Voices at the Edge of the Map', author: 'Samira Haddad', isbn: '9780857428913', publisher: 'Blue Heron Academic', year: 2022, quantity: 4, unitPrice: 31, language: 'en', priority: 'Normal', source: 'Foreign', channel: 'EcommerceWebsite', currency: 'GBP', exchangeRate: 32300, shippingFee: 7, taxFee: 1, reason: 'Bổ sung nguồn nghiên cứu cho nhóm ngôn ngữ học ứng dụng.', type: 'Purchase', donorName: '', country: 'Vương quốc Anh' },
+  { id: 'demo-16', requestTitle: 'Sách thực hành phục hồi sau kiệt sức', bookTitle: 'Nghỉ một nhịp để đi xa hơn', author: 'Bùi Khánh Linh', isbn: '9786043982187', publisher: 'An Yên', year: 2025, quantity: 14, unitPrice: 156000, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 30000, taxFee: 0, reason: 'Đáp ứng nhu cầu tài liệu về sức khỏe tinh thần và cân bằng học tập.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+  { id: 'demo-17', requestTitle: 'Bổ sung atlas sinh học biển', bookTitle: 'A Pocket Atlas of Tidal Life', author: 'Theo March', isbn: '9781911668422', publisher: 'Tidepool Editions', year: 2024, quantity: 6, unitPrice: 27, language: 'en', priority: 'High', source: 'Foreign', channel: 'PublisherWebsite', currency: 'USD', exchangeRate: 25450, shippingFee: 10, taxFee: 0, reason: 'Phục vụ học phần sinh thái biển và dự án quan trắc ven bờ.', type: 'Purchase', donorName: '', country: 'Hoa Kỳ' },
+  { id: 'demo-18', requestTitle: 'Tặng sách ảnh kiến trúc bản địa', bookTitle: 'Mái hiên và mùa gió', author: 'Hồ Gia Bảo', isbn: '9786043982194', publisher: 'Hiên Nhà', year: 2023, quantity: 8, unitPrice: 0, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 0, taxFee: 0, reason: 'Bổ sung tư liệu hình ảnh cho sinh viên kiến trúc và nhiếp ảnh.', type: 'Donation', donorName: 'Kiến trúc sư Hồ Gia Bảo', country: 'Việt Nam' },
+  { id: 'demo-19', requestTitle: 'Sách nhập môn chế tạo robot mềm', bookTitle: 'Soft Machines for Curious Makers', author: 'Inez Park', isbn: '9781492087812', publisher: 'Makers Orbit', year: 2025, quantity: 7, unitPrice: 42, language: 'en', priority: 'Urgent', source: 'Foreign', channel: 'EcommerceWebsite', currency: 'USD', exchangeRate: 25450, shippingFee: 16, taxFee: 2, reason: 'Bổ sung học liệu cho câu lạc bộ robotics và phòng chế tạo.', type: 'Purchase', donorName: '', country: 'Hoa Kỳ' },
+  { id: 'demo-20', requestTitle: 'Bổ sung sách về ký ức và âm nhạc', bookTitle: 'Giai điệu còn lại sau cơn mưa', author: 'Mai Thảo Nguyên', isbn: '9786043982200', publisher: 'Sông Nhỏ', year: 2026, quantity: 9, unitPrice: 173000, language: 'vi', priority: 'Normal', source: 'Domestic', channel: 'DirectSupplier', currency: 'VND', exchangeRate: 1, shippingFee: 25000, taxFee: 0, reason: 'Tạo góc đọc liên ngành giữa âm nhạc, tâm lý và ký ức.', type: 'Purchase', donorName: '', country: 'Việt Nam' },
+];
+
+const demoCoverDataUrl = (title: string, index: number) => {
+  const colors = ['#0f766e', '#7c3aed', '#c2410c', '#1d4ed8', '#be123c'];
+  const safeTitle = title.replace(/[<>&"']/g, ' ');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480" viewBox="0 0 320 480"><rect width="320" height="480" fill="${colors[index % colors.length]}"/><path d="M24 24h272v432H24z" fill="none" stroke="#ffffff" stroke-opacity=".55" stroke-width="2"/><text x="42" y="110" fill="#fff" font-family="Arial,sans-serif" font-size="15" letter-spacing="3">SMARTLIBRARY · DEMO</text><text x="42" y="215" fill="#fff" font-family="Arial,sans-serif" font-size="25" font-weight="700">${safeTitle.slice(0, 32)}</text><text x="42" y="420" fill="#fff" font-family="Arial,sans-serif" font-size="14">BÌA SÁCH DỮ LIỆU MẪU</text></svg>`;
+  const svgBytes = new TextEncoder().encode(svg);
+  let binary = '';
+  svgBytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+  return `data:image/svg+xml;base64,${btoa(binary)}`;
+};
 
 interface Props {
   mode: 'librarian' | 'admin';
@@ -392,9 +460,34 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
   const [formReason, setFormReason] = useState('');
   const [formPriority, setFormPriority] = useState('Normal');
   const [formItems, setFormItems] = useState<DraftItem[]>([emptyDraftItem()]);
+  const [bookPickerIndex, setBookPickerIndex] = useState<number | null>(null);
+  const [bookPickerSearch, setBookPickerSearch] = useState('');
+  const [demoMenuOpen, setDemoMenuOpen] = useState(false);
+  const [usedDemoSampleIds, setUsedDemoSampleIds] = useState<string[]>(() => {
+    try {
+      const saved = sessionStorage.getItem(DEMO_SAMPLE_STORAGE_KEY);
+      const parsed: unknown = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && DEMO_ACQUISITION_SAMPLES.some((sample) => sample.id === id)) : [];
+    } catch { return []; }
+  });
 
   const routeStatus = searchParams.get('status') || '';
   const visibleItems = items.filter((item) => !routeStatus || item.status === routeStatus);
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const nextMonthStart = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 1);
+  const isInCurrentMonth = (date?: string | null) => {
+    if (!date) return false;
+    const timestamp = new Date(date).getTime();
+    return Number.isFinite(timestamp) && timestamp >= monthStart.getTime() && timestamp < nextMonthStart.getTime();
+  };
+  const monthlyItems = items.filter((item) => isInCurrentMonth(item.createdAt));
+  const booksReceivedThisMonth = summary?.booksReceivedThisMonth || monthlyItems.reduce((sum, item) => sum + item.totalReceivedQuantity, 0);
+  const approvedStatuses = ['Approved', 'InTransit', 'Receiving', 'WaitingSupplement', 'Completed', 'PartiallyCompleted'];
+  const approvedCostThisMonth = summary?.approvedCostThisMonthVnd || items
+    .filter((item) => item.type === 'Purchase' && approvedStatuses.includes(item.status) && isInCurrentMonth(item.approvedAt || item.createdAt))
+    .reduce((sum, item) => sum + item.approvedTotalVnd, 0);
   const totalPages = Math.max(1, Math.ceil(visibleItems.length / ACQUISITION_PAGE_SIZE));
   const pagedItems = visibleItems.slice((page - 1) * ACQUISITION_PAGE_SIZE, page * ACQUISITION_PAGE_SIZE);
   const statusMetrics = {
@@ -1067,6 +1160,49 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     } : { ...row, bookId: '', bookTitle: '', isbn: '', author: '', categoryId: '', publishYear: '', language: 'vi', description: '', coverImageUrl: '' } : row));
   };
 
+  const applyDemoSample = (sample: DemoAcquisitionSample, index: number) => {
+    const supplier = sample.type === 'Purchase' && suppliers.length ? suppliers[index % suppliers.length] : null;
+    const donation = sample.type === 'Donation' || !supplier;
+    setFormType(donation ? 'Donation' : 'Purchase');
+    setFormTitle(sample.requestTitle);
+    setFormPriority(sample.priority);
+    setFormSource(supplier ? (supplier.country === 'Việt Nam' ? 'Domestic' : 'Foreign') : sample.source);
+    setFormChannel(supplier?.channel || sample.channel);
+    setFormSupplierName(supplier?.name || '');
+    setFormSellerCountry(supplier?.country || sample.country);
+    setFormWebsiteName(supplier?.websiteUrl || '');
+    setFormProductUrl(`https://demo.smartlibrary.local/catalog/${sample.isbn}`);
+    setFormOrderCode(`DEMO-ACQ-2026-${sample.id.slice(-2)}`);
+    setFormDonorName(donation ? (sample.donorName || 'Nhóm dữ liệu demo SmartLibrary') : '');
+    setFormCurrency(sample.currency);
+    setFormExchangeRate(sample.currency === 'VND' ? 1 : sample.exchangeRate);
+    setFormShippingFee(donation ? 0 : sample.shippingFee);
+    setFormTaxFee(donation ? 0 : sample.taxFee);
+    setFormQuoteUrl('');
+    setFormReason(sample.reason);
+    setFormItems([{
+      bookId: '',
+      bookTitle: sample.bookTitle,
+      author: sample.author,
+      isbn: sample.isbn,
+      publisher: sample.publisher,
+      publishYear: String(sample.year),
+      edition: 'Ấn bản demo',
+      categoryId: categories.length ? categories[index % categories.length].id : '',
+      language: sample.language,
+      description: `${sample.bookTitle} — ${sample.reason}`,
+      coverImageUrl: demoCoverDataUrl(sample.bookTitle, index),
+      proposedQuantity: sample.quantity,
+      unitPrice: donation ? 0 : sample.unitPrice,
+      notes: `Dữ liệu mẫu ${sample.id.toUpperCase()} · Dùng để trình diễn quy trình nhập sách.`,
+    }]);
+    setBookPickerIndex(null);
+    const nextUsedSamples = usedDemoSampleIds.includes(sample.id) ? usedDemoSampleIds : [...usedDemoSampleIds, sample.id];
+    setUsedDemoSampleIds(nextUsedSamples);
+    try { sessionStorage.setItem(DEMO_SAMPLE_STORAGE_KEY, JSON.stringify(nextUsedSamples)); } catch { /* Keep the in-memory list if browser storage is unavailable. */ }
+    setDemoMenuOpen(false);
+  };
+
   const selectRow = (id: string | null) => {
     setSelectedId(id);
     if (id) {
@@ -1110,22 +1246,17 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
         <article className="acq-kpi-card">
           <small>Tổng số phiếu nhập</small>
           <strong>{summary?.totalCount ?? 0}</strong>
-          <span>{summary?.pendingApprovalCount ?? 0} chờ duyệt · {summary?.receivingCount ?? 0} đang tiếp nhận</span>
+          <span>Tổng phiếu nhập hiện có trong hệ thống</span>
         </article>
         <article className="acq-kpi-card">
-          <small>Tổng chi phí đã duyệt</small>
-          <strong>{formatMoney(summary?.totalApprovedVnd)}</strong>
-          <span>Dự kiến ban đầu của cùng các phiếu: {formatMoney(summary?.totalEstimatedVnd)}</span>
+          <small>Số lượng sách đã nhập về kho</small>
+          <strong>{booksReceivedThisMonth.toLocaleString('vi-VN')}</strong>
+          <span>Số cuốn được tiếp nhận trong tháng hiện tại</span>
         </article>
         <article className="acq-kpi-card">
-          <small>Chi phí thực chi (ròng)</small>
-          <strong>{formatMoney(summary?.netSpentVnd)}</strong>
-          <span>Đã thanh toán: {formatMoney(summary?.totalActualPaidVnd)}</span>
-        </article>
-        <article className="acq-kpi-card">
-          <small>Hoàn tiền nhà cung cấp</small>
-          <strong>{formatMoney(Math.max(0, (summary?.totalRefundRequiredVnd ?? 0) - (summary?.totalRefundReceivedVnd ?? 0)))}</strong>
-          <span>Cần hoàn: {formatMoney(summary?.totalRefundRequiredVnd)} · Đã nhận: {formatMoney(summary?.totalRefundReceivedVnd)}</span>
+          <small>Tổng chi phí đã duyệt trong tháng</small>
+          <strong>{formatMoney(approvedCostThisMonth)}</strong>
+          <span>Tổng giá trị được duyệt trong tháng hiện tại</span>
         </article>
       </section>}
 
@@ -1663,7 +1794,28 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                     : 'Quy tắc: 1 phiếu chỉ gắn với 1 nhà cung cấp hoặc 1 website mua hàng duy nhất. Sau khi Admin duyệt sẽ khóa đổi nhà cung cấp.'}
                 </p>
               </div>
-              <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormOpen(false)}><X size={16} /></button>
+              <div className="acq-modal-head-actions">
+                {!editingId && <div className="acq-demo-menu-wrap">
+                  <button type="button" className="acq-btn acq-btn-secondary acq-demo-menu-trigger" aria-expanded={demoMenuOpen} onClick={() => setDemoMenuOpen((open) => !open)}>
+                    Dữ liệu mẫu <ChevronDown size={15} />
+                  </button>
+                  {demoMenuOpen && <div className="acq-demo-menu" role="menu" aria-label="Chọn dữ liệu mẫu">
+                    <div className="acq-demo-menu-head"><strong>Dữ liệu mẫu trình diễn</strong><span>Còn {DEMO_ACQUISITION_SAMPLES.length - usedDemoSampleIds.length} / 20 bộ chưa dùng</span></div>
+                    <div className="acq-demo-menu-list">
+                      {DEMO_ACQUISITION_SAMPLES.filter((sample) => !usedDemoSampleIds.includes(sample.id)).map((sample) => {
+                        const purchaseUnavailable = sample.type === 'Purchase' && suppliers.length === 0;
+                        return <button type="button" role="menuitem" key={sample.id} disabled={purchaseUnavailable} onClick={() => applyDemoSample(sample, Number(sample.id.slice(-2)) - 1)}>
+                          <strong>{sample.requestTitle}</strong>
+                          <span>{sample.type === 'Donation' ? 'Tặng / biếu' : 'Mua sách'} · {sample.bookTitle}</span>
+                          {purchaseUnavailable && <small>Cần tạo nhà cung cấp trước</small>}
+                        </button>;
+                      })}
+                      {usedDemoSampleIds.length === DEMO_ACQUISITION_SAMPLES.length && <p className="acq-demo-menu-empty">Bạn đã sử dụng hết 20 bộ dữ liệu mẫu trong phiên này.</p>}
+                    </div>
+                  </div>}
+                </div>}
+                <button type="button" className="acq-btn acq-btn-secondary" aria-label="Đóng" onClick={() => { setDemoMenuOpen(false); setFormOpen(false); }}><X size={16} /></button>
+              </div>
             </div>
 
             <div className="acq-modal-scroll">
@@ -1741,10 +1893,6 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                       <label className="acq-field">
                         <span>Website / nền tảng</span>
                       <input value={formWebsiteName} readOnly={Boolean(suppliers.find((supplier) => supplier.name === formSupplierName))} onChange={(e) => setFormWebsiteName(e.target.value)} placeholder="Tự điền theo nhà cung cấp" />
-                      </label>
-                      <label className="acq-field">
-                        <span>Mã đơn hàng (nếu có)</span>
-                        <input value={formOrderCode} onChange={(e) => setFormOrderCode(e.target.value)} placeholder="VD: AMZ-2026-9912" />
                       </label>
                       <label className="acq-field acq-col-span-2">
                         <span>Đường dẫn sản phẩm / đơn hàng (nếu có)</span>
@@ -1826,13 +1974,21 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                       {formItems.length > 1 && <button type="button" className="acq-btn acq-btn-danger-soft" onClick={() => setFormItems((previous) => previous.filter((_, rowIndex) => rowIndex !== idx))}><Trash2 size={14} /> Xóa khỏi phiếu</button>}
                     </div>
 
-                    <label className="acq-field" style={{ display: 'block', margin: '10px 0' }}>
+                    <div className="acq-field acq-book-picker-field" style={{ display: 'block', margin: '10px 0' }}>
                       <span>Chọn đầu sách có sẵn (nếu có)</span>
-                      <select value={it.bookId} onChange={(event) => chooseBook(idx, event.target.value)}>
-                        <option value="">Tạo hồ sơ đầu sách mới</option>
-                        {books.map((book) => <option key={book.id} value={book.id}>{book.title} · {book.code}{book.isbn ? ` · ${book.isbn}` : ''}</option>)}
-                      </select>
-                    </label>
+                      <button type="button" className={`acq-book-picker-trigger${bookPickerIndex === idx ? ' is-open' : ''}`} aria-expanded={bookPickerIndex === idx} onClick={() => { setBookPickerIndex(bookPickerIndex === idx ? null : idx); setBookPickerSearch(''); }}>
+                        {it.bookId ? <><span className="acq-book-picker-code">{books.find((book) => book.id === it.bookId)?.code || bookMetadata[it.bookId]?.code || ''}</span><span className="acq-book-picker-title">{it.bookTitle}</span></> : <span className="acq-book-picker-placeholder">Tạo hồ sơ đầu sách mới</span>}
+                        <ChevronDown size={16} className="acq-book-picker-chevron" />
+                      </button>
+                      {bookPickerIndex === idx && <div className="acq-book-picker-menu">
+                        <input autoFocus className="acq-book-picker-search" value={bookPickerSearch} onChange={(event) => setBookPickerSearch(event.target.value)} placeholder="Tìm theo mã hoặc tên sách..." />
+                        <div className="acq-book-picker-options">
+                          <button type="button" className="acq-book-picker-option acq-book-picker-create" onClick={() => { chooseBook(idx, ''); setBookPickerIndex(null); }}><span className="acq-book-picker-code">Mới</span><span className="acq-book-picker-title">Tạo hồ sơ đầu sách mới</span></button>
+                          {books.filter((book) => normalizeBookSearch(`${book.code} ${book.title} ${book.isbn || ''}`).includes(normalizeBookSearch(bookPickerSearch))).map((book) => <button type="button" key={book.id} className={`acq-book-picker-option${it.bookId === book.id ? ' is-selected' : ''}`} onClick={() => { chooseBook(idx, book.id); setBookPickerIndex(null); }}><span className="acq-book-picker-code">{book.code}</span><span className="acq-book-picker-title">{book.title}{book.isbn ? ` · ${book.isbn}` : ''}</span></button>)}
+                          {books.length > 0 && !books.some((book) => normalizeBookSearch(`${book.code} ${book.title} ${book.isbn || ''}`).includes(normalizeBookSearch(bookPickerSearch))) && <p className="acq-book-picker-empty">Không tìm thấy đầu sách phù hợp.</p>}
+                        </div>
+                      </div>}
+                    </div>
 
                     <div className="acq-form-grid">
                       <label className="acq-field">
@@ -1867,10 +2023,6 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                       <label className="acq-field">
                         <span>Nhà xuất bản</span>
                         <input value={it.publisher} placeholder="Tên nhà xuất bản (nếu có)" onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, publisher: event.target.value } : row))} />
-                      </label>
-                      <label className="acq-field">
-                        <span>Ấn bản</span>
-                        <input value={it.edition} readOnly={Boolean(it.bookId)} placeholder="VD: Tái bản lần 2" onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, edition: event.target.value } : row))} />
                       </label>
                       <label className="acq-field">
                         <span>Ngôn ngữ</span>

@@ -105,7 +105,7 @@ export const LibrarianLayout: React.FC = () => {
   const [booksOpen, setBooksOpen] = useState(() => location.pathname.startsWith('/librarian/books') && !location.pathname.includes('/acquisition'));
   const [acquisitionsOpen, setAcquisitionsOpen] = useState(() => location.pathname.includes('/acquisition'));
   const [supportOpen, setSupportOpen] = useState(() => location.pathname.startsWith('/librarian/support'));
-  const [, setPendingCount] = useState<number | null>(null);
+  const [taskBadges, setTaskBadges] = useState<Record<string, number>>({});
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
   const user = useAuthStore((state) => state.user);
   const accessToken = useAuthStore((state) => state.accessToken);
@@ -134,29 +134,71 @@ export const LibrarianLayout: React.FC = () => {
       )?.label
       ?? 'Tổng quan';
 
-  const lastFetchRef = React.useRef<number>(0);
   React.useEffect(() => {
-    const now = Date.now();
-    // Sidebar badge is shared across routes; refresh it on a timer instead of every navigation.
-    if (lastFetchRef.current !== 0 && now - lastFetchRef.current < 20000) {
-      return;
-    }
-    lastFetchRef.current = now;
-
-    const fetchPending = async () => {
+    let active = true;
+    const fetchTaskBadges = async () => {
       try {
         const token = useAuthStore.getState().accessToken;
         const headers: Record<string, string> = {};
         if (token) headers['Authorization'] = `Bearer ${token}`;
-        const res = await fetch(`${API_BASE_URL}/api/v1/dashboard/stats`, { headers });
-        const json = await res.json();
-        if (json.success && json.data) {
-          setPendingCount(json.data.pendingRegistrations);
-        }
+        const [dashboardResponse, circulationResponse, acquisitionResponse, supportRequestsResponse, supportChatsResponse] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/v1/dashboard/stats`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/circulation/stats`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/acquisitions`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/support/complaints`, { headers }),
+          fetch(`${API_BASE_URL}/api/v1/support/chat/conversations`, { headers }),
+        ]);
+        const [dashboard, circulation, acquisitions, supportRequests, supportChats] = await Promise.all([
+          dashboardResponse.json(), circulationResponse.json(), acquisitionResponse.json(),
+          supportRequestsResponse.json(), supportChatsResponse.json(),
+        ]);
+        if (!active) return;
+        const stats = circulation?.data;
+        setTaskBadges({
+          registrations: Number(dashboard?.data?.pendingRegistrations) || 0,
+          circulationLoans: (Number(stats?.pending) || 0) + (Number(stats?.approved) || 0),
+          circulationOverdue: Number(stats?.overdue) || 0,
+          circulationIncidents: Number(stats?.pendingIncidents) || 0,
+          acquisitions: Number(acquisitions?.data?.summary?.receivingCount) || 0,
+          acquisitionReceiving: Array.isArray(acquisitions?.data?.items)
+            ? acquisitions.data.items.filter((item: { status?: string }) => item.status === 'Receiving').length
+            : 0,
+          supportRequests: Array.isArray(supportRequests?.data)
+            ? supportRequests.data.filter((item: { status?: string }) => item.status === 'Pending' || item.status === 'InProgress').length
+            : 0,
+          supportChats: Array.isArray(supportChats?.data)
+            ? supportChats.data.reduce((sum: number, item: { unreadCount?: number }) => sum + (Number(item.unreadCount) || 0), 0)
+            : 0,
+        });
       } catch { /* silently ignore */ }
     };
-    fetchPending();
+    void fetchTaskBadges();
+    const timer = window.setInterval(() => void fetchTaskBadges(), 30000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [accessToken]);
+
+  const badgeFor = (to: string) => {
+    const count = to === '/librarian/books/acquisitions?status=Receiving'
+      ? taskBadges.acquisitionReceiving
+      : to === '/librarian/books/acquisitions'
+      ? taskBadges.acquisitions
+      : to === '/librarian/circulation'
+        ? (taskBadges.circulationLoans || 0) + (taskBadges.circulationOverdue || 0) + (taskBadges.circulationIncidents || 0)
+        : to === '/librarian/support'
+          ? (taskBadges.supportRequests || 0) + (taskBadges.supportChats || 0)
+        : to === '/librarian/registrations'
+          ? taskBadges.registrations
+          : to === '/librarian/support/requests'
+            ? taskBadges.supportRequests
+            : to === '/librarian/support/chat'
+              ? taskBadges.supportChats
+          : to === '/librarian/circulation/loans'
+            ? taskBadges.circulationLoans
+            : to === '/librarian/circulation/overdue'
+              ? (taskBadges.circulationOverdue || 0) + (taskBadges.circulationIncidents || 0)
+              : 0;
+    return count ? <span className={`lib-nav-badge${to.includes('overdue') ? ' lib-nav-badge--urgent' : ''}`} aria-label={`${count} việc cần xử lý`}>{count > 99 ? '99+' : count}</span> : null;
+  };
 
   const handleLogout = () => {
     logout();
@@ -220,6 +262,7 @@ export const LibrarianLayout: React.FC = () => {
                 >
                   <Icon size={20} strokeWidth={1.9} className="lib-nav-icon" />
                   <span className="lib-nav-label">{displayLabel}</span>
+                  {badgeFor(to)}
                   <ChevronDown size={16} className={`lib-nav-chevron${groupOpen ? ' lib-nav-chevron-open' : ''}`} />
                 </button>
                 <div className={`lib-subnavigation${groupOpen ? ' lib-subnavigation-open' : ''}`}>
@@ -245,6 +288,7 @@ export const LibrarianLayout: React.FC = () => {
                     >
                       <child.icon size={16} strokeWidth={1.9} className="lib-nav-icon" />
                       <span className="lib-nav-label">{translateLabel(child.label)}</span>
+                      {badgeFor(child.to)}
                     </NavLink>
                   ))}
                 </div>
@@ -261,6 +305,7 @@ export const LibrarianLayout: React.FC = () => {
               >
                 <Icon size={20} strokeWidth={1.9} className="lib-nav-icon" />
                 <span className="lib-nav-label">{displayLabel}</span>
+                {badgeFor(to)}
               </NavLink>
             );
           })}

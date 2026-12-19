@@ -4,6 +4,9 @@ import { useAuthStore } from '../../auth/store/useAuthStore';
 export type CirculationTab = 'loans' | 'return' | 'reservations' | 'overdue' | 'fines';
 
 export interface CirculationStats {
+  pending: number;
+  approved: number;
+  pendingIncidents: number;
   borrowed: number;
   borrowedDelta: number;
   returned: number;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
@@ -10,6 +11,7 @@ import {
   Check,
   Clock3,
   Eye,
+  FileCheck,
   LoaderCircle,
   Mail,
   QrCode,
@@ -375,18 +377,10 @@ function DebouncedSearchInput({
   );
 }
 
-function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: CirculationStats | null; loading?: boolean }) {
+function Chrome({ tab, stats, loading, reservationCount = 0 }: { tab: CirculationTab; stats: CirculationStats | null; loading?: boolean; reservationCount?: number }) {
   const navigate = useNavigate();
   const current = TABS.find((item) => item.id === tab)!;
   const HeroIcon = TAB_ICONS[tab];
-  const statTargets: Record<CirculationTab, CirculationTab> = {
-    loans: 'loans',
-    return: 'return',
-    reservations: 'reservations',
-    overdue: 'overdue',
-    fines: 'fines',
-  };
-  const statLabels = ['Đang mượn', 'Đã trả', 'Quá hạn', 'Tổng phí đã thu'];
   const openStat = (target: CirculationTab) => {
     if (target === 'loans') {
       navigate(`${tabPath(target)}?view=list`);
@@ -398,6 +392,32 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
     }
     navigate(tabPath(target));
   };
+  const metrics: Array<{ label: string; value: number | string | undefined; icon: LucideIcon; tone: string; target: CirculationTab; money?: boolean }> = tab === 'loans' ? [
+    { label: 'Yêu cầu chờ duyệt', value: stats?.pending, icon: FileCheck, tone: 'borrow', target: 'loans' as const },
+    { label: 'Chờ nhận sách', value: stats?.approved, icon: Check, tone: 'return', target: 'loans' as const },
+    { label: 'Đang mượn', value: stats?.borrowed, icon: BookOpen, tone: 'overdue', target: 'loans' as const },
+    { label: 'Quá hạn', value: stats?.overdue, icon: Clock3, tone: 'fine', target: 'overdue' as const },
+  ] : tab === 'return' ? [
+    { label: 'Chờ trả tại quầy', value: stats?.borrowed, icon: BookOpen, tone: 'borrow', target: 'return' as const },
+    { label: 'Đến hạn trong 3 ngày', value: stats?.dueSoon, icon: Clock3, tone: 'return', target: 'return' as const },
+    { label: 'Quá hạn cần nhắc', value: stats?.overdue, icon: BellRing, tone: 'overdue', target: 'overdue' as const },
+    { label: 'Đã ghi nhận trả', value: stats?.returned, icon: RotateCcw, tone: 'fine', target: 'return' as const },
+  ] : tab === 'reservations' ? [
+    { label: 'Đặt chỗ đang hoạt động', value: reservationCount, icon: Bookmark, tone: 'borrow', target: 'reservations' as const },
+    { label: 'Chờ nhận sách', value: stats?.approved, icon: Check, tone: 'return', target: 'reservations' as const },
+    { label: 'Sắp đến hạn trả', value: stats?.dueSoon, icon: Clock3, tone: 'overdue', target: 'reservations' as const },
+    { label: 'Quá hạn', value: stats?.overdue, icon: BellRing, tone: 'fine', target: 'overdue' as const },
+  ] : tab === 'overdue' ? [
+    { label: 'Sách quá hạn', value: stats?.overdue, icon: Clock3, tone: 'borrow', target: 'overdue' as const },
+    { label: 'Sự cố chờ xử lý', value: stats?.pendingIncidents, icon: FileCheck, tone: 'return', target: 'overdue' as const },
+    { label: 'Sắp đến hạn', value: stats?.dueSoon, icon: BellRing, tone: 'overdue', target: 'overdue' as const },
+    { label: 'Tổng phí đã thu', value: stats ? formatMoney(stats.totalFines) : '—', icon: Wallet, tone: 'fine', target: 'fines' as const, money: true },
+  ] : [
+    { label: 'Còn phải thu', value: stats ? formatMoney(stats.unpaidFines) : '—', icon: Wallet, tone: 'borrow', target: 'fines' as const, money: true },
+    { label: 'Phạt / bồi thường đã thu', value: stats ? formatMoney(stats.penalties?.paid ?? 0) : '—', icon: Check, tone: 'return', target: 'fines' as const, money: true },
+    { label: 'Phí dịch vụ đã thu', value: stats ? formatMoney(stats.serviceFees?.paid ?? 0) : '—', icon: RotateCcw, tone: 'overdue', target: 'fines' as const, money: true },
+    { label: 'Đã miễn', value: stats ? formatMoney((stats.penalties?.waived ?? 0) + (stats.serviceFees?.waived ?? 0)) : '—', icon: Wallet, tone: 'fine', target: 'fines' as const, money: true },
+  ];
   return (
     <>
       <nav className="circ-crumb" aria-label="Breadcrumb">
@@ -417,45 +437,18 @@ function Chrome({ tab, stats, loading }: { tab: CirculationTab; stats: Circulati
           <p>{current.description}</p>
         </div>
       </header>
-      <section className="circ-stats" aria-label="Chỉ số mượn trả">
-        <article className="circ-stat circ-stat--borrow" role="link" tabIndex={0} aria-label={`${statLabels[0]}: mở danh sách mượn sách`} onClick={() => openStat(statTargets.loans)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.loans); } }}>
-          <span><BookOpen size={18} /></span>
-          <div>
-            <small>Đang mượn</small>
-            <strong>{loading ? '—' : <>{stats?.borrowed ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? formatDelta(stats.borrowedDelta) : 'Đang tải...'}</em>
-          </div>
-        </article>
-        <article className="circ-stat circ-stat--return" role="link" tabIndex={0} aria-label={`${statLabels[1]}: mở trang trả sách`} onClick={() => openStat(statTargets.return)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.return); } }}>
-          <span><RotateCcw size={18} /></span>
-          <div>
-            <small>Đã trả</small>
-            <strong>{loading ? '—' : <>{stats?.returned ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? formatDelta(stats.returnedDelta) : 'Đang tải...'}</em>
-          </div>
-        </article>
-        <article className="circ-stat circ-stat--overdue" role="link" tabIndex={0} aria-label={`${statLabels[2]}: mở danh sách quá hạn`} onClick={() => openStat(statTargets.overdue)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.overdue); } }}>
-          <span><Clock3 size={18} /></span>
-          <div>
-            <small>Quá hạn</small>
-            <strong>{loading ? '—' : <>{stats?.overdue ?? 0}<small className="circ-stat__unit"> cuốn sách</small></>}</strong>
-            <em>{stats ? (stats.overdueDelta === 0 ? 'Không đổi so với tuần trước' : formatDelta(stats.overdueDelta)) : 'Đang tải...'}</em>
-          </div>
-        </article>
-        <article className="circ-stat circ-stat--fine" role="link" tabIndex={0} aria-label={`${statLabels[3]}: mở danh sách phí phạt`} onClick={() => openStat(statTargets.fines)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(statTargets.fines); } }}>
-          <span><Wallet size={18} /></span>
-          <div>
-            <small>Tổng phí đã thu</small>
-            <strong>{loading ? '—' : formatMoney(stats?.totalFines)}</strong>
-            <em>{stats ? formatDelta(stats.totalFinesDelta) : 'Đang tải...'}</em>
-          </div>
-          {stats?.penalties && stats.serviceFees && <div className="circ-fee-breakdown" aria-label="Chi tiết phí">
-            <div className="circ-fee-breakdown__heading">Chi tiết thu phí</div>
-            <div className="circ-fee-breakdown__row"><span>Phạt / bồi thường</span><strong>{formatMoney(stats.penalties.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.penalties.pending)}</b></small></div>
-            <div className="circ-fee-breakdown__row"><span>Phí dịch vụ</span><strong>{formatMoney(stats.serviceFees.paid)}</strong><small>Còn nợ <b>{formatMoney(stats.serviceFees.pending)}</b></small></div>
-            <div className="circ-fee-breakdown__waived"><span>Đã miễn</span><strong>{formatMoney(stats.penalties.waived + stats.serviceFees.waived)}</strong></div>
-          </div>}
-        </article>
+      <section className={`circ-stats circ-stats--${tab}`} aria-label={`Thông tin chung: ${current.label}`}>
+        {metrics.map((metric) => {
+          const MetricIcon = metric.icon;
+          return <article key={metric.label} className={`circ-stat circ-stat--${metric.tone}`} role="link" tabIndex={0} aria-label={`${metric.label}: mở ${TABS.find((item) => item.id === metric.target)?.label || ''}`} onClick={() => openStat(metric.target)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStat(metric.target); } }}>
+            <span><MetricIcon size={18} /></span>
+            <div>
+              <small>{metric.label}</small>
+              <strong>{loading ? '—' : typeof metric.value === 'number' ? metric.value.toLocaleString('vi-VN') : metric.value}</strong>
+              <em>{loading ? 'Đang tải...' : metric.money ? 'Xem chi tiết khoản thu' : 'Cập nhật theo dữ liệu hiện tại'}</em>
+            </div>
+          </article>;
+        })}
       </section>
     </>
   );
@@ -1866,7 +1859,7 @@ function ReservationsView() {
 
   return (
     <section className="circ-page circ-page--reservations">
-      <Chrome tab="reservations" stats={stats} loading={loading} />
+      <Chrome tab="reservations" stats={stats} loading={loading} reservationCount={reservations.length} />
       {message && <p className="circ-banner is-ok">{message}</p>}
       {error && <p className="circ-banner is-err">{error}</p>}
       <WorkflowTabs

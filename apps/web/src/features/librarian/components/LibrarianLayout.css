@@ -17,7 +17,7 @@
 
 .lib-sidebar {
   --lib-rail-collapsed: 80px;
-  --lib-rail-expanded: 260px;
+  --lib-rail-expanded: 290px;
   --lib-rail-duration: 260ms;
 
   width: var(--lib-rail-collapsed);
@@ -205,6 +205,16 @@
   gap: 0;
 }
 
+.lib-sidebar--collapsed .lib-nav-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  font-size: 9px;
+}
+
 .lib-nav-link:hover {
   color: #e86b24;
   background: #fff6f0;
@@ -258,9 +268,32 @@
   transition: opacity 180ms ease, max-width var(--lib-rail-duration) ease;
 }
 
+.lib-nav-badge {
+  flex: 0 0 auto;
+  min-width: 19px;
+  height: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #fff0e5;
+  color: #c64b0b;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-nav-badge--urgent { background: #fff0ef; color: #c43131; }
+.lib-nav-parent .lib-nav-badge { margin-left: auto; margin-right: 2px; }
+.lib-nav-child .lib-nav-badge { min-width: 17px; height: 17px; margin-left: auto; font-size: 9px; }
+
 .lib-sidebar--expanded .lib-nav-label {
   opacity: 1;
-  max-width: 180px;
+  max-width: 210px;
   transition-delay: 50ms;
 }
 
@@ -687,7 +720,7 @@
     position: fixed;
     z-index: 20;
     inset: 0 auto 0 0;
-    width: 270px;
+    width: 290px;
     flex: none;
     transform: translateX(-100%);
     transition: transform .2s ease;
@@ -697,7 +730,7 @@
 
   .lib-sidebar--collapsed,
   .lib-sidebar--expanded {
-    width: 270px;
+    width: 290px;
     flex: none;
     padding: 24px 16px 16px;
   }

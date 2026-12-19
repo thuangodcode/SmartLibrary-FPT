@@ -402,21 +402,25 @@
 .acq-url-input-wrap a { position: absolute; right: 10px; color: #c2410c; font-size: 13px; font-weight: 800; text-decoration: none; }
 .acq-quote-file-actions { display: flex; gap: 10px; align-items: center; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .acq-quote-file-actions button { border: 0; color: #b91c1c; background: transparent; font: inherit; cursor: pointer; }
-.acq-book-picker-field { position: relative; align-self: end; }
+.acq-book-picker-field { position: relative; align-self: stretch; width: 100%; box-sizing: border-box; }
+.acq-item-card .acq-book-picker-field { z-index: 4; }
+.acq-item-card:has(.acq-book-picker-menu) { z-index: 5; position: relative; }
 .acq-book-picker-trigger { display: grid; grid-template-columns: minmax(76px, auto) minmax(0, 1fr) 18px; align-items: center; gap: 10px; width: 100%; height: 44px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #0f172a; text-align: left; cursor: pointer; }
 .acq-book-picker-trigger:hover, .acq-book-picker-trigger.is-open { border-color: #f97316; box-shadow: 0 0 0 3px rgba(249,115,22,.1); }
 .acq-book-picker-code { display: block; overflow: hidden; color: #475569; font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .acq-book-picker-title { display: block; overflow: hidden; color: #0f172a; font-size: 13.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .acq-book-picker-placeholder { grid-column: 1 / span 2; color: #64748b; font-size: 14px; }
 .acq-book-picker-chevron { color: #64748b; text-align: center; }
-.acq-book-picker-menu { position: absolute; top: calc(100% + 7px); left: 0; right: 0; z-index: 30; padding: 9px; border: 1px solid #dbe2ec; border-radius: 14px; background: #fff; box-shadow: 0 18px 44px rgba(15,23,42,.2); }
+.acq-book-picker-menu { position: absolute; top: calc(100% + 7px); left: 0; right: auto; width: min(560px, calc(100vw - 64px)); z-index: 30; padding: 9px; border: 1px solid #dbe2ec; border-radius: 14px; background: #fff; box-shadow: 0 18px 44px rgba(15,23,42,.2); }
 .acq-book-picker-search { width: 100%; height: 42px; box-sizing: border-box; margin-bottom: 8px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 9px; font-size: 14px; }
 .acq-book-picker-search:focus { outline: 0; border-color: #f97316; box-shadow: 0 0 0 3px rgba(249,115,22,.12); }
-.acq-book-picker-option { display: grid; grid-template-columns: minmax(90px, 145px) minmax(0, 1fr); align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
+.acq-book-picker-option { display: grid; grid-template-columns: minmax(125px, 175px) minmax(0, 1fr); align-items: center; gap: 14px; width: 100%; min-height: 40px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
 .acq-book-picker-option:hover, .acq-book-picker-option.is-selected { background: #fff7ed; }
-.acq-book-picker-option .acq-book-picker-code { color: #c2410c; }
+.acq-book-picker-option .acq-book-picker-code { color: #c2410c; font-weight: 800; }
+.acq-book-picker-option .acq-book-picker-title { min-width: 0; }
 .acq-book-picker-options { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .acq-book-picker-create { margin-bottom: 6px; border-bottom: 1px solid #e2e8f0; border-radius: 0; }
+.acq-book-picker-create .acq-book-picker-title { grid-column: 2; }
 .acq-book-picker-empty { margin: 0; padding: 15px 10px; color: #64748b; font-size: 13px; text-align: center; }
 .acq-field input[readonly], .acq-field select:disabled { background: #f1f5f9; color: #475569; cursor: not-allowed; }
 .acq-suppliers-page { max-width: 1250px; margin: 0 auto; }
@@ -448,6 +452,23 @@
   border-bottom: 1px solid #e2e8f0;
   padding-bottom: 12px;
 }
+
+.acq-modal--acquisition > .acq-modal-head { position: relative; z-index: 20; }
+.acq-modal-head-actions { display: flex; flex: 0 0 auto; align-items: flex-start; gap: 8px; }
+.acq-demo-menu-wrap { position: relative; }
+.acq-demo-menu-trigger { gap: 8px; white-space: nowrap; }
+.acq-demo-menu { position: absolute; top: calc(100% + 9px); right: 0; z-index: 40; width: min(420px, calc(100vw - 48px)); overflow: hidden; border: 1px solid #dbe2ec; border-radius: 14px; background: #fff; box-shadow: 0 18px 44px rgba(15,23,42,.2); }
+.acq-demo-menu-head { display: flex; flex-direction: column; gap: 3px; padding: 13px 15px; border-bottom: 1px solid #e8edf4; background: #fffaf5; }
+.acq-demo-menu-head strong { color: #172033; font-size: 13px; }
+.acq-demo-menu-head span { color: #7b8495; font-size: 11px; }
+.acq-demo-menu-list { max-height: min(430px, 58vh); overflow-y: auto; padding: 6px; }
+.acq-demo-menu-list > button { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 3px; padding: 9px 10px; border: 0; border-radius: 8px; background: #fff; text-align: left; cursor: pointer; }
+.acq-demo-menu-list > button:hover:not(:disabled) { background: #fff4e9; }
+.acq-demo-menu-list > button:disabled { cursor: not-allowed; opacity: .55; }
+.acq-demo-menu-list > button strong { color: #243047; font-size: 12px; font-weight: 700; }
+.acq-demo-menu-list > button span { color: #69758a; font-size: 11px; line-height: 1.4; }
+.acq-demo-menu-list > button small { color: #b45309; font-size: 10px; }
+.acq-demo-menu-empty { margin: 0; padding: 18px 12px; color: #64748b; font-size: 12px; text-align: center; }
 
 .acq-modal-head h2 {
   margin: 0;

@@ -272,10 +272,32 @@ public sealed class AcquisitionsController : ControllerBase
         };
         var financiallyApprovedRows = rows.Where(x =>
             x.Type == AcquisitionType.Purchase && financiallyApprovedStatuses.Contains(x.Status)).ToList();
+        var monthStartUtc = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var nextMonthStartUtc = monthStartUtc.AddMonths(1);
+        var rowIds = rows.Select(x => x.Id).ToArray();
+        var booksReceivedFromReceiptBatches = rowIds.Length == 0 ? 0
+            : (await _db.AcquisitionReceiptItems.AsNoTracking()
+                .Where(x => rowIds.Contains(x.AcquisitionRequestItem.AcquisitionRequestId)
+                    && x.AcquisitionReceipt.ReceivedAt >= monthStartUtc
+                    && x.AcquisitionReceipt.ReceivedAt < nextMonthStartUtc)
+                .SumAsync(x => (int?)x.AcceptedQuantity, ct) ?? 0);
+        var booksReceivedThisMonth = booksReceivedFromReceiptBatches > 0
+            ? booksReceivedFromReceiptBatches
+            : rows.Where(x => x.CreatedAt >= monthStartUtc && x.CreatedAt < nextMonthStartUtc)
+                .Sum(x => x.Items.Sum(item => item.ReceivedQuantity));
+        var approvedCostThisMonthVnd = rows
+            .Where(x => x.Type == AcquisitionType.Purchase && x.ApprovedAt.HasValue && x.ApprovedAt.Value >= monthStartUtc && x.ApprovedAt.Value < nextMonthStartUtc)
+            .Sum(x => x.ApprovedTotalVnd);
+        if (approvedCostThisMonthVnd == 0)
+            approvedCostThisMonthVnd = financiallyApprovedRows
+                .Where(x => x.CreatedAt >= monthStartUtc && x.CreatedAt < nextMonthStartUtc)
+                .Sum(x => x.ApprovedTotalVnd);
 
         var summary = new
         {
             totalCount = rows.Count,
+            booksReceivedThisMonth,
+            approvedCostThisMonthVnd,
             pendingApprovalCount = rows.Count(x => x.Status == AcquisitionStatus.PendingApproval),
             receivingCount = rows.Count(x => x.Status is AcquisitionStatus.Approved or AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement),
             completedCount = rows.Count(x => x.Status is AcquisitionStatus.Completed or AcquisitionStatus.PartiallyCompleted),
