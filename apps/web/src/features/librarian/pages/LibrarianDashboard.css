@@ -389,16 +389,25 @@
 .lib-overview--circulation .lib-page-heading h1 { font-size: clamp(28px, 2.5vw, 36px); }
 .lib-desk-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .lib-desk-action { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; min-height: 112px; border: 1px solid #dce8df; border-radius: 16px; background: linear-gradient(115deg, #f0f8f2, #fff); padding: 20px 22px; color: inherit; text-decoration: none; box-shadow: 0 5px 16px rgb(36 77 57 / 5%); transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease; }
+.lib-desk-actions .lib-desk-action { min-height: 92px; font: inherit; cursor: pointer; }
 .lib-desk-action:hover { transform: translateY(-2px); border-color: #8bb59a; box-shadow: 0 12px 24px rgb(36 77 57 / 10%); }
+.lib-desk-action--qr { border-color: #fed7aa; background: linear-gradient(115deg, #fff5ec, #fff); }
+.lib-desk-action--qr:hover { border-color: #f97316; }
+.lib-desk-action--borrow { border-color: #c8d8ec; background: linear-gradient(115deg, #eef4fc, #fff); }
+.lib-desk-action--borrow:hover { border-color: #1d4f91; }
 .lib-desk-action--return { border-color: #dce4f0; background: linear-gradient(115deg, #f1f5fc, #fff); }
 .lib-desk-action--return:hover { border-color: #9aafd0; }
 .lib-desk-action-icon { display: grid; width: 52px; height: 52px; place-items: center; border-radius: 14px; background: #e1f2e5; color: #24613a; }
 .lib-desk-action--return .lib-desk-action-icon { background: #e6edfb; color: #3562a7; }
+.lib-desk-action--qr .lib-desk-action-icon { background: #ffead8; color: #e85d0c; }
+.lib-desk-action--borrow .lib-desk-action-icon { background: #dce9f8; color: #174a82; }
 .lib-desk-action-copy { display: grid; gap: 6px; }
 .lib-desk-action-copy strong { color: #1d3023; font-size: 16px; font-weight: 800; }
 .lib-desk-action-copy small { max-width: 38rem; color: #6d7a70; font-size: 12px; line-height: 1.5; }
 .lib-desk-action-cta { display: inline-flex; align-items: center; gap: 7px; color: #2a6841; font-size: 12px; font-weight: 800; white-space: nowrap; }
 .lib-desk-action--return .lib-desk-action-cta { color: #315b99; }
+.lib-desk-action--qr .lib-desk-action-cta { color: #c94c10; }
+.lib-desk-action--borrow .lib-desk-action-cta { color: #174a82; }
 .lib-overview--circulation .lib-metric-card { min-height: 150px; padding: 18px 20px; }
 .lib-overview--circulation .lib-metric-value { margin-top: 13px; }
 .lib-overview--circulation .lib-metric-arrow { opacity: .5; }

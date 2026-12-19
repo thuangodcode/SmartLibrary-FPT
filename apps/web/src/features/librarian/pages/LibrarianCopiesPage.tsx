@@ -233,7 +233,7 @@ const LibrarianCopiesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [intakeOpen, setIntakeOpen] = useState(false);
-  const [newBookOpen, setNewBookOpen] = useState(() => new URLSearchParams(window.location.search).get('newBook') === '1');
+  const [newBookOpen, setNewBookOpen] = useState(false);
   const [newBookTitle, setNewBookTitle] = useState('');
   const [newBookCode, setNewBookCode] = useState('');
   const [newBookCodeState, setNewBookCodeState] = useState<'idle' | 'checking' | 'available' | 'error'>('idle');
@@ -1102,7 +1102,6 @@ const LibrarianCopiesPage: React.FC = () => {
           <div className="lib-copies-sorting">
             <header className="lib-copies-sorting-heading">
               <div className="lib-copies-sorting-title"><strong>Quản lý kho sách</strong><p>Chọn đầu sách để xếp bản sao lên kệ.</p></div>
-              <button type="button" className="lib-copies-primary" onClick={() => setNewBookOpen(true)}><Plus size={16} /> Tạo đầu sách mới và nhập kho</button>
               {!sortingBookId && <label className="lib-copies-search"><Search size={17} /><input value={sortingSearch} onChange={event => { setSortingBooksLoading(true); setSortingSearch(event.target.value); }} placeholder="Tìm đầu sách trong kho theo tên hoặc mã..." /></label>}
             </header>
             {!sortingBookId ? sortingBooksLoading ? (

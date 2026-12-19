@@ -112,7 +112,7 @@ export const LoginPage: React.FC = () => {
   React.useEffect(() => {
     if (!isAuthenticated || !currentUser) return;
     if (currentUser.role === 'Admin') navigate(redirect?.startsWith('/admin') ? redirect : '/admin');
-    else if (currentUser.role === 'Librarian') navigate(redirect?.startsWith('/librarian') ? redirect : '/librarian');
+    else if (currentUser.role === 'Librarian') navigate('/librarian');
     else navigate(redirect && !redirect.startsWith('/admin') && !redirect.startsWith('/librarian') ? redirect : '/');
   }, [isAuthenticated, currentUser, navigate, redirect]);
 
@@ -167,7 +167,7 @@ export const LoginPage: React.FC = () => {
         message: `Xin ch\u00e0o ${account.fullName || 'b\u1ea1n'}!`,
       });
       if (role === 'Admin') navigate(redirect?.startsWith('/admin') ? redirect : '/admin');
-      else if (role === 'Librarian') navigate(redirect?.startsWith('/librarian') ? redirect : '/librarian');
+      else if (role === 'Librarian') navigate('/librarian');
       else if (account.status !== 'Active') navigate('/profile');
       else navigate(redirect && !redirect.startsWith('/admin') && !redirect.startsWith('/librarian') ? redirect : '/');
     } catch {

@@ -1,22 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
   BookCopy,
   BookPlus,
+  BookOpenCheck,
+  PackageCheck,
   Bookmark,
   Boxes,
   ChartNoAxesCombined,
   ChevronDown,
-  ChevronRight,
   Clock3,
   FileCheck,
   LayoutDashboard,
   LogOut,
   MapPin,
   Menu,
-  PanelLeft,
   Sparkles,
+  Store,
   RotateCcw,
   Users,
   Wallet,
@@ -31,6 +32,7 @@ import { useTranslation } from 'react-i18next';
 import smartLibraryLogo from '../../../assets/figma/auth-logo-fpt.png';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
+import { InboxNotificationBell } from '../../../components/ui/InboxNotificationBell';
 import { API_BASE_URL } from '../../../config';
 import './LibrarianLayout.css';
 import './LibrarianPageTypography.css';
@@ -53,11 +55,21 @@ const bookChildren = [
   { label: 'Danh sách bản sao', to: '/librarian/books/copies?tab=copies', icon: BookCopy, end: true },
   { label: 'Quản lý kho', to: '/librarian/books/copies?tab=sorting', icon: Boxes, end: true },
   { label: 'Quản lý kệ sách', to: '/librarian/books/copies?tab=locations', icon: MapPin, end: true },
-  { label: 'Yêu cầu nhập sách', to: '/librarian/books/acquisitions', icon: ShoppingCart, end: false },
+];
+
+const acquisitionChildren = [
+  { label: 'Tất cả phiếu nhập', to: '/librarian/books/acquisitions', icon: ShoppingCart, end: true },
+  { label: 'Chờ duyệt', to: '/librarian/books/acquisitions?status=PendingApproval', icon: FileCheck, end: false },
+  { label: 'Đang vận chuyển', to: '/librarian/books/acquisitions?status=InTransit', icon: Boxes, end: false },
+  { label: 'Xác nhận giao hàng', to: '/librarian/books/acquisitions?status=Receiving', icon: PackageCheck, end: false },
+  { label: 'Chờ bổ sung', to: '/librarian/books/acquisitions?status=WaitingSupplement', icon: PackageCheck, end: false },
+  { label: 'Đã hoàn tất', to: '/librarian/books/acquisitions?status=Completed', icon: BookOpenCheck, end: false },
+  { label: 'Nhà cung cấp', to: '/librarian/books/acquisition-suppliers', icon: Store, end: true },
 ];
 
 const navigation = [
   { label: 'Tổng quan', to: '/librarian', icon: LayoutDashboard, end: true },
+  { label: 'Quản lý nhập sách', to: '/librarian/books/acquisitions', icon: ShoppingCart, end: false, children: acquisitionChildren },
   { label: 'Quản lý dịch vụ', to: '/librarian/circulation', icon: RotateCcw, end: false, children: circulationChildren },
   { label: 'Quản lý sách', to: '/librarian/books', icon: BookOpen, end: false, children: bookChildren },
   { label: 'Duyệt người đọc', to: '/librarian/registrations', icon: FileCheck, end: false },
@@ -70,7 +82,7 @@ const navigation = [
   { label: 'Lịch sử tìm sách AI', to: '/librarian/ai-search-history', icon: History, end: false },
 ];
 
-const EXPAND_DELAY_MS = 140;
+
 
 export const LibrarianLayout: React.FC = () => {
   const { t } = useTranslation();
@@ -89,9 +101,9 @@ export const LibrarianLayout: React.FC = () => {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [railExpanded, setRailExpanded] = useState(false);
-  const [hoverCapable, setHoverCapable] = useState(true);
   const [circulationOpen, setCirculationOpen] = useState(true);
-  const [booksOpen, setBooksOpen] = useState(() => location.pathname.startsWith('/librarian/books'));
+  const [booksOpen, setBooksOpen] = useState(() => location.pathname.startsWith('/librarian/books') && !location.pathname.includes('/acquisition'));
+  const [acquisitionsOpen, setAcquisitionsOpen] = useState(() => location.pathname.includes('/acquisition'));
   const [supportOpen, setSupportOpen] = useState(() => location.pathname.startsWith('/librarian/support'));
   const [, setPendingCount] = useState<number | null>(null);
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
@@ -104,32 +116,12 @@ export const LibrarianLayout: React.FC = () => {
     '/librarian/loans': 'Mượn – Trả',
     '/librarian/fines': 'Quá hạn & Phí phạt',
   };
-  const expandTimerRef = useRef<number | null>(null);
   const showTooltips = !railExpanded && !sidebarOpen;
   const sidebarClassName = [
     'lib-sidebar',
     sidebarOpen ? 'lib-sidebar-open' : '',
     railExpanded ? 'lib-sidebar--expanded' : 'lib-sidebar--collapsed',
   ].filter(Boolean).join(' ');
-
-  useEffect(() => {
-    const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
-    const sync = () => setHoverCapable(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-
-  useEffect(() => () => {
-    if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
-  }, []);
-
-  const clearExpandTimer = () => {
-    if (expandTimerRef.current !== null) {
-      window.clearTimeout(expandTimerRef.current);
-      expandTimerRef.current = null;
-    }
-  };
 
   const currentPage = location.pathname === '/librarian/profile'
     ? 'Hồ sơ cá nhân'
@@ -184,19 +176,8 @@ export const LibrarianLayout: React.FC = () => {
 
       <aside
         className={sidebarClassName}
-        onMouseEnter={() => {
-          if (!hoverCapable) return;
-          clearExpandTimer();
-          expandTimerRef.current = window.setTimeout(() => {
-            setRailExpanded(true);
-            expandTimerRef.current = null;
-          }, EXPAND_DELAY_MS);
-        }}
-        onMouseLeave={() => {
-          if (!hoverCapable) return;
-          clearExpandTimer();
-          setRailExpanded(false);
-        }}
+        onMouseEnter={() => setRailExpanded(true)}
+        onMouseLeave={() => setRailExpanded(false)}
       >
         <div className="lib-brand-row">
           <Link to="/librarian" className="lib-brand" title="SmartLibrary">
@@ -216,19 +197,6 @@ export const LibrarianLayout: React.FC = () => {
           </button>
         </div>
 
-        {!hoverCapable && (
-          <button
-            type="button"
-            className="lib-rail-toggle"
-            aria-label={railExpanded ? 'Thu gọn menu' : 'Mở rộng menu'}
-            aria-expanded={railExpanded}
-            onClick={() => setRailExpanded((expanded) => !expanded)}
-          >
-            {railExpanded ? <PanelLeft size={18} /> : <ChevronRight size={18} />}
-            <span className="lib-rail-toggle-label">{railExpanded ? 'Thu gọn' : 'Mở rộng'}</span>
-          </button>
-        )}
-
         <div className="lib-nav-caption">MENU CHÍNH</div>
         <nav className="lib-navigation" aria-label="Điều hướng thủ thư">
           {navigation.map((item) => {
@@ -236,9 +204,10 @@ export const LibrarianLayout: React.FC = () => {
             const displayLabel = translateLabel(label);
             const isSupportGroup = to === '/librarian/support';
             const isBookGroup = to === '/librarian/books';
-            const groupOpen = isSupportGroup ? supportOpen : isBookGroup ? booksOpen : circulationOpen;
-            const setGroupOpen = isSupportGroup ? setSupportOpen : isBookGroup ? setBooksOpen : setCirculationOpen;
-            const groupActive = location.pathname.startsWith(to);
+            const isAcquisitionGroup = to === '/librarian/books/acquisitions';
+            const groupOpen = isSupportGroup ? supportOpen : isBookGroup ? booksOpen : isAcquisitionGroup ? acquisitionsOpen : circulationOpen;
+            const setGroupOpen = isSupportGroup ? setSupportOpen : isBookGroup ? setBooksOpen : isAcquisitionGroup ? setAcquisitionsOpen : setCirculationOpen;
+            const groupActive = isBookGroup ? location.pathname.startsWith(to) && !location.pathname.includes('/acquisition') : location.pathname.startsWith(to);
             return children ? (
               <div className="lib-nav-group" key={to}>
                 <button
@@ -264,10 +233,14 @@ export const LibrarianLayout: React.FC = () => {
                       onClick={() => setSidebarOpen(false)}
                       className={({ isActive }) => {
                         const isBookCatalogRoute = child.to === '/librarian/books' && location.pathname.startsWith('/librarian/books/categories');
+                        const acquisitionStatus = child.to.match(/^\/librarian\/books\/acquisitions\?status=(.+)$/)?.[1] ?? '';
+                        const selectedStatus = new URLSearchParams(location.search).get('status') ?? '';
+                        const isAcquisitionChild = child.to.startsWith('/librarian/books/acquisitions');
+                        const isAcquisitionActive = isAcquisitionChild && location.pathname === '/librarian/books/acquisitions' && acquisitionStatus === selectedStatus;
                         const copyTab = child.to.match(/^\/librarian\/books\/copies\?tab=(copies|sorting|locations)$/)?.[1];
                         const activeCopyTab = new URLSearchParams(location.search).get('tab') || 'copies';
                         const isActiveCopyTab = Boolean(copyTab) && location.pathname === '/librarian/books/copies' && copyTab === activeCopyTab;
-                        return `lib-nav-link lib-nav-child${(copyTab ? isActiveCopyTab : isActive) || isBookCatalogRoute ? ' lib-nav-link-active' : ''}`;
+                        return `lib-nav-link lib-nav-child${(isAcquisitionChild ? isAcquisitionActive : copyTab ? isActiveCopyTab : isActive) || isBookCatalogRoute ? ' lib-nav-link-active' : ''}`;
                       }}
                     >
                       <child.icon size={16} strokeWidth={1.9} className="lib-nav-icon" />
@@ -320,6 +293,7 @@ export const LibrarianLayout: React.FC = () => {
             <strong>{translateLabel(currentPage)}</strong>
           </div>
           <div className="lib-topbar-actions">
+            <InboxNotificationBell />
             <details className="lib-profile-menu" ref={profileMenuRef}>
               <summary className="lib-profile" aria-label={t('header.accountMenu')}>
                 {user?.avatarUrl

@@ -10,7 +10,6 @@ import {
   RefreshCw,
   Pencil,
   Trash2,
-  Plus,
   UploadCloud,
   X,
   Image as ImageIcon,
@@ -597,16 +596,6 @@ const LibrarianCategoryBooksPage: React.FC = () => {
             <div className="lib-cat-banner-action-buttons">
               <button
                 type="button"
-                className="lib-cat-btn-add-book-banner"
-                onClick={() => navigate(`/librarian/books/categories/${categoryId}/add`)}
-                title="Thêm một đầu sách mới vào danh mục này"
-              >
-                <Plus size={16} />
-                <span>Thêm đầu sách mới</span>
-              </button>
-
-              <button
-                type="button"
                 className="lib-cat-btn-edit-banner"
                 onClick={handleRequestEdit}
                 title="Chỉnh sửa tên, mô tả hoặc ảnh của danh mục này"
@@ -710,18 +699,8 @@ const LibrarianCategoryBooksPage: React.FC = () => {
           <p>
             {searchTerm
               ? `Không tìm thấy sách nào phù hợp với từ khóa "${searchTerm}".`
-              : 'Hiện tại chưa có đầu sách nào được phân loại vào danh mục này. Hãy bắt đầu thêm đầu sách mới!'}
+              : 'Hiện chưa có đầu sách nào được phân loại vào danh mục này.'}
           </p>
-          {!searchTerm && (
-            <button
-              type="button"
-              className="lib-cat-btn-add-book-center"
-              onClick={() => navigate(`/librarian/books/categories/${categoryId}/add`)}
-            >
-              <Plus size={16} />
-              <span>Thêm đầu sách đầu tiên</span>
-            </button>
-          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4 2xl:grid-cols-4 gap-4 sm:gap-5 md:gap-6 lg:gap-8">
@@ -970,7 +949,6 @@ const LibrarianCategoryBooksPage: React.FC = () => {
                 <option value="">Tất cả danh mục</option>
                 {existingBookCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
-              <button type="button" className="lib-cat-manage-fields-button" onClick={() => navigate(`/librarian/books/copies?tab=sorting&newBook=1&categoryId=${categoryId}`)}><Plus size={16} /> Tạo đầu sách mới</button>
             </div>
             {existingBooksError ? <div className="lib-cat-existing-empty"><AlertCircle size={28} /><strong>Ch&#432;a t&#7843;i &#273;&#432;&#7907;c danh s&#225;ch</strong><span>{existingBooksError}</span><button type="button" onClick={() => setExistingBooksRetry(value => value + 1)}>Th&#7917; l&#7841;i</button></div> : existingBooksLoading ? <div className="lib-cat-existing-empty">Đang tải danh sách đầu sách...</div> : filteredExistingBooks.length ? (
               <div className="lib-cat-existing-books">

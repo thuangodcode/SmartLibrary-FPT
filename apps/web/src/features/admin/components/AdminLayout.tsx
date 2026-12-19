@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Bell,
   BookOpen,
   Bot,
   ChartNoAxesCombined,
@@ -25,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import smartLibraryLogo from '../../../assets/figma/auth-logo-fpt.png';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { useToast } from '../../../components/ui/useToast';
+import { InboxNotificationBell } from '../../../components/ui/InboxNotificationBell';
 import './AdminLayout.css';
 import './AdminPageTypography.css';
 
@@ -34,20 +34,27 @@ const navigation = [
   { label: 'Quản lý quy định', to: '/admin/regulations', icon: ShieldCheck, end: false },
   { label: 'Quản lý chính sách', to: '/admin/policies', icon: FileText, end: false },
   { label: 'Thống kê & báo cáo', to: '/admin/reports', icon: ChartNoAxesCombined, end: false },
+  { label: 'Quản lý nhập sách', to: '/admin/acquisitions', icon: ShoppingCart, end: false },
   { label: 'Cấu hình AI', to: '/admin/ai-settings', icon: Bot, end: false },
 ];
 
 const reportNavigation = [
   { label: 'Hoạt động thư viện', to: '/admin/reports/activity', icon: BookOpenCheck },
   { label: 'Tài chính', to: '/admin/reports/finance', icon: CircleDollarSign },
-  { label: 'Chi phí & Nhập sách', to: '/admin/acquisitions', icon: ShoppingCart },
   { label: 'Kho sách', to: '/admin/collection', icon: Boxes },
   { label: 'Theo dõi giao việc', to: '/admin/reports/assignments', icon: ClipboardList },
   { label: 'Thư viện báo cáo', to: '/admin/reports/library', icon: FileText },
   { label: 'Quản lý mẫu báo cáo', to: '/admin/reports/templates', icon: FileText },
 ];
 
-const EXPAND_DELAY_MS = 140;
+const acquisitionNavigation = [
+  { label: 'Tất cả phiếu nhập', to: '/admin/acquisitions', icon: ShoppingCart, status: '' },
+  { label: 'Chờ duyệt', to: '/admin/acquisitions?status=PendingApproval', icon: FileText, status: 'PendingApproval' },
+  { label: 'Đang vận chuyển', to: '/admin/acquisitions?status=InTransit', icon: Boxes, status: 'InTransit' },
+  { label: 'Đang xác nhận giao hàng', to: '/admin/acquisitions?status=Receiving', icon: ClipboardList, status: 'Receiving' },
+  { label: 'Chờ bổ sung', to: '/admin/acquisitions?status=WaitingSupplement', icon: ClipboardList, status: 'WaitingSupplement' },
+  { label: 'Đã hoàn tất', to: '/admin/acquisitions?status=Completed', icon: BookOpenCheck, status: 'Completed' },
+];
 
 export const AdminLayout: React.FC = () => {
   const { t } = useTranslation();
@@ -62,13 +69,13 @@ export const AdminLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [railExpanded, setRailExpanded] = useState(false);
   const [hoverCapable, setHoverCapable] = useState(true);
+  const location = useLocation();
+  const [acquisitionMenuOpen, setAcquisitionMenuOpen] = useState(() => location.pathname.startsWith('/admin/acquisitions'));
   const [reportsMenuOpen, setReportsMenuOpen] = useState(false);
-  const expandTimerRef = useRef<number | null>(null);
   const profileMenuRef = useRef<HTMLDetailsElement>(null);
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const { showToast } = useToast();
-  const location = useLocation();
   const navigate = useNavigate();
 
   const isItemActive = (to: string, end?: boolean) => {
@@ -76,9 +83,9 @@ export const AdminLayout: React.FC = () => {
       return (
         location.pathname === '/admin/reports'
         || location.pathname.startsWith('/admin/reports/')
-        || location.pathname.startsWith('/admin/acquisitions')
       );
     }
+    if (to === '/admin/acquisitions') return location.pathname.startsWith(to);
     return end ? location.pathname === to : location.pathname.startsWith(to);
   };
 
@@ -89,17 +96,6 @@ export const AdminLayout: React.FC = () => {
     mq.addEventListener('change', sync);
     return () => mq.removeEventListener('change', sync);
   }, []);
-
-  useEffect(() => () => {
-    if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
-  }, []);
-
-  const clearExpandTimer = () => {
-    if (expandTimerRef.current !== null) {
-      window.clearTimeout(expandTimerRef.current);
-      expandTimerRef.current = null;
-    }
-  };
 
   const handleLogout = () => {
     logout();
@@ -131,19 +127,8 @@ export const AdminLayout: React.FC = () => {
 
       <aside
         className={sidebarClassName}
-        onMouseEnter={() => {
-          if (!hoverCapable) return;
-          clearExpandTimer();
-          expandTimerRef.current = window.setTimeout(() => {
-            setRailExpanded(true);
-            expandTimerRef.current = null;
-          }, EXPAND_DELAY_MS);
-        }}
-        onMouseLeave={() => {
-          if (!hoverCapable) return;
-          clearExpandTimer();
-          setRailExpanded(false);
-        }}
+        onMouseEnter={() => setRailExpanded(true)}
+        onMouseLeave={() => setRailExpanded(false)}
       >
         <div className="admin-brand-row">
           <Link to="/admin" className="admin-brand" title="SmartLibrary">
@@ -181,19 +166,19 @@ export const AdminLayout: React.FC = () => {
           {navigation.map(({ label, to, icon: Icon, end }) => {
             const active = isItemActive(to, end);
             return <div className="admin-nav-group" key={to}>
-              {to === '/admin/reports' ? (
+              {to === '/admin/reports' || to === '/admin/acquisitions' ? (
                 <button
                   type="button"
                   title={showTooltips ? translateLabel(label) : undefined}
                   data-tooltip={translateLabel(label)}
-                  aria-expanded={reportsMenuOpen}
-                  aria-controls="admin-report-subnavigation"
-                  onClick={() => setReportsMenuOpen((open) => !open)}
+                  aria-expanded={to === '/admin/reports' ? reportsMenuOpen : acquisitionMenuOpen}
+                  aria-controls={to === '/admin/reports' ? 'admin-report-subnavigation' : 'admin-acquisition-subnavigation'}
+                  onClick={() => to === '/admin/reports' ? setReportsMenuOpen((open) => !open) : setAcquisitionMenuOpen((open) => !open)}
                   className={`admin-nav-link admin-nav-toggle${active ? ' admin-nav-link-active' : ''}`}
                 >
                   <Icon size={20} strokeWidth={1.9} className="admin-nav-icon" />
                   <span className="admin-nav-label">{translateLabel(label)}</span>
-                  <ChevronDown size={16} className={`admin-nav-chevron${reportsMenuOpen ? ' admin-nav-chevron-open' : ''}`} />
+                  <ChevronDown size={16} className={`admin-nav-chevron${(to === '/admin/reports' ? reportsMenuOpen : acquisitionMenuOpen) ? ' admin-nav-chevron-open' : ''}`} />
                 </button>
               ) : (
                 <NavLink
@@ -223,6 +208,9 @@ export const AdminLayout: React.FC = () => {
                   </NavLink>
                 ))}
               </div>}
+              {to === '/admin/acquisitions' && <div id="admin-acquisition-subnavigation" className={`admin-subnavigation${acquisitionMenuOpen ? ' admin-subnavigation-open' : ''}`} aria-label="Quản lý nhập sách">
+                {acquisitionNavigation.map(({ label: childLabel, to: childTo, icon: ChildIcon, status: childStatus }) => <NavLink key={childTo} to={childTo} title={showTooltips ? childLabel : undefined} data-tooltip={childLabel} onClick={() => setMobileOpen(false)} className={`admin-subnav-link${(new URLSearchParams(location.search).get('status') || '') === childStatus && location.pathname.startsWith('/admin/acquisitions') ? ' admin-subnav-link-active' : ''}`}><ChildIcon size={16} strokeWidth={1.9} className="admin-subnav-icon" /><span className="admin-nav-label">{childLabel}</span></NavLink>)}
+              </div>}
             </div>;
           })}
         </nav>
@@ -249,15 +237,7 @@ export const AdminLayout: React.FC = () => {
             <Menu size={21} />
           </button>
           <div className="admin-topbar-actions">
-            <button
-              type="button"
-              className="admin-icon-button"
-              aria-label="Mở danh sách báo cáo"
-              title="Mở danh sách báo cáo"
-              onClick={() => navigate('/admin/reports')}
-            >
-              <Bell size={19} />
-            </button>
+            <InboxNotificationBell />
             <span className="admin-topbar-divider" />
             <details className="admin-profile-menu" ref={profileMenuRef}>
               <summary className="admin-profile" aria-label={t('header.accountMenu')}>

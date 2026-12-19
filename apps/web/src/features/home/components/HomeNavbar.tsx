@@ -1,18 +1,14 @@
-﻿import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+﻿import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr';
-import { Bell, BookOpen, ChevronDown, CircleHelp, Heart, History, LoaderCircle, LogOut, Menu, Moon, Search, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
+import { BookOpen, ChevronDown, CircleHelp, Heart, History, LoaderCircle, LogOut, Menu, Moon, Search, ShieldCheck, Sun, UserRound, X } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import smartLibraryLogo from '../../../assets/figma/smartlibrary-logo.png';
 import { useToast } from '../../../components/ui/useToast';
+import { InboxNotificationBell } from '../../../components/ui/InboxNotificationBell';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { recoverRealtimeSession, useAuthStore } from '../../auth/store/useAuthStore';
-import {
-  listInboxNoticePage,
-  markAllInboxNoticesRead,
-  type InboxNotice,
-} from '../../librarian/notificationsApi';
 import { useHomeBookSuggestions, useHomeCategories, type HomeBook } from '../hooks/useHomeData';
 import './HomeNavbar.css';
 
@@ -159,22 +155,11 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
   const [isCategoriesOpen, setIsCategoriesOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [supportUnreadCount, setSupportUnreadCount] = useState(0);
-  const [readerNotifications, setReaderNotifications] = useState<InboxNotice[]>([]);
-  const [notificationPage, setNotificationPage] = useState(1);
-  const [notificationTotalPages, setNotificationTotalPages] = useState(1);
-  const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [newlySeenNotificationIds, setNewlySeenNotificationIds] = useState<Set<string>>(() => new Set());
-  const [notificationError, setNotificationError] = useState<string | null>(null);
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const accessToken = useAuthStore((state) => state.accessToken);
   const logout = useAuthStore((state) => state.logout);
-  const [notificationsLoading, setNotificationsLoading] = useState(
-    () => user?.role === 'Reader' && Boolean(accessToken),
-  );
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const notificationsRef = useRef<HTMLDivElement>(null);
   const categoriesQuery = useHomeCategories();
   const { showToast } = useToast();
   const categories = categoriesQuery.data ?? [];
@@ -205,65 +190,11 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
     };
   }, []);
 
-  const loadReaderNotifications = useCallback(async () => {
-    if (!accessToken) return;
-    try {
-      const result = await listInboxNoticePage(accessToken, notificationPage, 10);
-      setReaderNotifications(result.items);
-      setNotificationTotalPages(Math.max(1, result.totalPages));
-      setNotificationUnreadCount(result.unreadCount);
-      setNotificationError(null);
-    } catch (caught) {
-      setNotificationError(caught instanceof Error ? caught.message : 'Không tải được thông báo.');
-    } finally {
-      setNotificationsLoading(false);
-    }
-  }, [accessToken, notificationPage]);
-
-  useEffect(() => {
-    if (user?.role !== 'Reader' || !accessToken) return undefined;
-    void Promise.resolve().then(loadReaderNotifications);
-    const timer = window.setInterval(() => void loadReaderNotifications(), 60_000);
-    return () => window.clearInterval(timer);
-  }, [accessToken, loadReaderNotifications, user?.role]);
-
-  const markAllReaderNotificationsRead = async () => {
-    if (!accessToken || notificationUnreadCount === 0) return;
-    try {
-      await markAllInboxNoticesRead(accessToken);
-      setReaderNotifications((current) => current.map((item) => ({ ...item, isRead: true })));
-      setNotificationUnreadCount(0);
-    } catch (caught) {
-      showToast({
-        type: 'error',
-        title: 'Không thể cập nhật thông báo',
-        message: caught instanceof Error ? caught.message : 'Vui lòng thử lại.',
-      });
-    }
-  };
-
-  const closeNotifications = () => {
-    setNotificationsOpen(false);
-    setNewlySeenNotificationIds(new Set());
-  };
-
-  const toggleNotifications = () => {
-    if (notificationsOpen) {
-      closeNotifications();
-      return;
-    }
-    setNewlySeenNotificationIds(new Set(readerNotifications.filter((notice) => !notice.isRead).map((notice) => notice.id)));
-    setNotificationsOpen(true);
-    void markAllReaderNotificationsRead();
-  };
 
   useEffect(() => {
     const closePopovers = (event: PointerEvent) => {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
         setIsUserMenuOpen(false);
-      }
-      if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
-        closeNotifications();
       }
     };
     document.addEventListener('pointerdown', closePopovers);
@@ -305,12 +236,8 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
       .withAutomaticReconnect()
       .configureLogging(LogLevel.Warning)
       .build();
-    notificationHub.on('NotificationCreated', (notice: InboxNotice) => {
-      if (!active) return;
-      setNotificationUnreadCount((count) => count + (notice.isRead ? 0 : 1));
-      if (notificationPage === 1) {
-        setReaderNotifications((current) => [notice, ...current.filter((item) => item.id !== notice.id)].slice(0, 10));
-      }
+    notificationHub.on('NotificationCreated', () => {
+      if (active) window.dispatchEvent(new Event('smartlibrary:notifications-refresh'));
     });
     notificationHub.on('BorrowStatusUpdated', (payload: {
       status?: string;
@@ -360,7 +287,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
     supportHub.on('AnnouncementPublished', (payload: { title?: string; summary?: string; id?: string }) => {
       if (!active) return;
       window.dispatchEvent(new CustomEvent('smartlibrary:news-updated', { detail: payload }));
-      void loadReaderNotifications();
+      window.dispatchEvent(new Event('smartlibrary:notifications-refresh'));
       showToast({
         type: 'info',
         title: 'Thông báo mới từ Thư viện',
@@ -375,7 +302,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
       if (!active) return;
       window.dispatchEvent(new CustomEvent('smartlibrary:news-updated', { detail: payload }));
     });
-    notificationHub.onreconnected(() => void loadReaderNotifications());
+    notificationHub.onreconnected(() => window.dispatchEvent(new Event('smartlibrary:notifications-refresh')));
     const startHub = async (hub: HubConnection, label: string, attempt = 0) => {
       try {
         await hub.start();
@@ -410,7 +337,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
         if (hub.state === HubConnectionState.Connected || hub.state === HubConnectionState.Reconnecting) void hub.stop();
       }
     };
-  }, [accessToken, loadReaderNotifications, notificationPage, showToast, user?.role]);
+  }, [accessToken, showToast, user?.role]);
 
   const closeMenu = () => {
     setIsMenuOpen(false);
@@ -446,75 +373,7 @@ const HomeNavbar: React.FC<{ activeSection?: HomeNavSection; searchSlot?: ReactN
             </button>
             {user.role === 'Admin' && <Link to="/admin" onClick={closeMenu}><ShieldCheck size={16} /> {t('header.admin')}</Link>}
             {user.role === 'Librarian' && <Link to="/librarian" onClick={closeMenu}><BookOpen size={16} /> {t('header.librarian')}</Link>}
-            {user.role === 'Reader' && (
-              <>
-              <div ref={notificationsRef} className={`annual-reader-notifications${notificationsOpen ? ' is-open' : ''}`}>
-                <button
-                  type="button"
-                  className="annual-reader-notifications-trigger"
-                  aria-label={t('header.notifications')}
-                  aria-expanded={notificationsOpen}
-                  onClick={toggleNotifications}
-                >
-                  <Bell size={19} strokeWidth={1.9} aria-hidden="true" />
-                  {notificationUnreadCount > 0 && (
-                    <span>{notificationUnreadCount > 9
-                      ? '9+'
-                      : notificationUnreadCount}</span>
-                  )}
-                </button>
-                {notificationsOpen && (
-                  <section className="annual-reader-notifications-popover" aria-label={t('header.notifications')}>
-                    <header>
-                      <strong>{t('header.notifications')}</strong>
-                      <span>{t('header.recentUpdates')}</span>
-                    </header>
-                    <div className="annual-reader-notifications-list">
-                    {notificationError && <p className="annual-reader-notifications-error" role="alert">{notificationError}</p>}
-                    {notificationsLoading && !readerNotifications.length ? (
-                      <p className="annual-reader-notifications-empty">{t('header.loadingNotifications')}</p>
-                    ) : !readerNotifications.length ? (
-                      <p className="annual-reader-notifications-empty">{t('header.noNotifications')}</p>
-                    ) : readerNotifications.map((notice) => {
-                      const wasUnread = newlySeenNotificationIds.has(notice.id);
-                      const content = (
-                        <>
-                          <span className="annual-reader-notification-status" aria-hidden="true" />
-                          <div>
-                          <strong>{notice.title}</strong>
-                          <span>{notice.message}</span>
-                          <small>{new Date(notice.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</small>
-                          </div>
-                        </>
-                      );
-                      return notice.href ? (
-                        <Link
-                          className={`annual-reader-notification-item${wasUnread ? ' is-unread' : ''}`}
-                          key={notice.id}
-                          to={notice.href}
-                          onClick={closeNotifications}
-                        >
-                          {content}
-                        </Link>
-                      ) : (
-                        <article className={`annual-reader-notification-item${wasUnread ? ' is-unread' : ''}`} key={notice.id}>
-                          {content}
-                        </article>
-                      );
-                    })}
-                    </div>
-                    {notificationTotalPages > 1 && (
-                      <footer className="annual-reader-notifications-pagination">
-                        <button type="button" disabled={notificationPage <= 1} onClick={() => setNotificationPage((page) => page - 1)}>{t('header.previous')}</button>
-                        <span>{notificationPage}/{notificationTotalPages}</span>
-                        <button type="button" disabled={notificationPage >= notificationTotalPages} onClick={() => setNotificationPage((page) => page + 1)}>{t('header.next')}</button>
-                      </footer>
-                    )}
-                  </section>
-                )}
-              </div>
-              </>
-            )}
+            {user.role === 'Reader' && <InboxNotificationBell realtime={false} />}
             <div
               className={`annual-user-menu${isUserMenuOpen ? ' is-open' : ''}`}
               ref={userMenuRef}

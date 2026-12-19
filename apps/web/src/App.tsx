@@ -57,6 +57,7 @@ const SupportPage = lazy(() => import('./features/profile/pages/SupportPage'));
 const LibrarianSupportPage = lazy(() => import('./features/librarian/pages/LibrarianSupportPage'));
 const PinnedNewsPoster = lazy(() => import('./features/home/components/PinnedNewsPoster'));
 const BookAcquisitionPage = lazy(() => import('./features/acquisitions/BookAcquisitionPage'));
+const AcquisitionSuppliersPage = lazy(() => import('./features/acquisitions/AcquisitionSuppliersPage'));
 
 function ProfileEntry() {
   const role = useAuthStore((state) => state.user?.role);
@@ -170,6 +171,7 @@ function App() {
         <Route path="books" element={<LibrarianBooksEntry />} />
         <Route path="books/copies" element={<LibrarianCopiesPage />} />
         <Route path="books/acquisitions" element={<BookAcquisitionPage mode="librarian" />} />
+        <Route path="books/acquisition-suppliers" element={<AcquisitionSuppliersPage />} />
         <Route path="books/categories/new" element={<LibrarianCreateCategoryPage />} />
         <Route path="books/categories/:categoryId" element={<LibrarianCategoryBooksPage />} />
         <Route path="books/categories/:categoryId/add" element={<LibrarianCategoryBooksPage />} />

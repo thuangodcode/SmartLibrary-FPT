@@ -30,7 +30,15 @@ public enum AcquisitionStatus
     Completed = 5,
     PartiallyCompleted = 6,
     Rejected = 7,
-    Cancelled = 8
+    Cancelled = 8,
+    InTransit = 9,
+    WaitingSupplement = 10
+}
+
+public enum AcquisitionPaymentTerms
+{
+    Prepay = 0,
+    PayAfterInspection = 1
 }
 
 public enum AcquisitionPaymentStatus

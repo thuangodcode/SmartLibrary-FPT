@@ -3,11 +3,14 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bell,
   CheckCircle2,
   CreditCard,
   ExternalLink,
   Gift,
   Globe,
+  ChevronLeft,
+  ChevronRight,
   PackageCheck,
   Plus,
   RefreshCw,
@@ -16,6 +19,7 @@ import {
   ShoppingCart,
   Trash2,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import { API_BASE_URL } from '../../config';
@@ -28,6 +32,7 @@ interface ApiEnvelope<T> {
   success?: boolean;
   data?: T;
   error?: string;
+  message?: string;
 }
 
 interface AcquisitionSummary {
@@ -65,6 +70,8 @@ interface AcquisitionListItem {
   netPaidVnd: number;
   priority: string;
   status: string;
+  paymentTerms: 'Prepay' | 'PayAfterInspection';
+  createdById?: string;
   paymentStatus: string;
   parentRequestId?: string | null;
   expectedDeliveryDate?: string | null;
@@ -91,6 +98,8 @@ interface AcquisitionDetailItem {
   categoryId?: string | null;
   categoryName?: string;
   language: string;
+  description?: string | null;
+  coverImageUrl?: string | null;
   proposedQuantity: number;
   approvedQuantity: number;
   receivedQuantity: number;
@@ -106,6 +115,7 @@ interface AcquisitionDetail extends AcquisitionListItem {
   productUrl?: string | null;
   shippingFee: number;
   taxFee: number;
+  totalFundTransferredVnd: number;
   quoteUrl?: string | null;
   reason?: string | null;
   adminNote?: string | null;
@@ -143,6 +153,17 @@ interface AcquisitionDetail extends AcquisitionListItem {
     transactionDate: string;
     recordedByName: string;
   }>;
+  fundHandovers: Array<{
+    id: string;
+    amountVnd: number;
+    paymentMethod: 'Cash' | 'BankTransfer';
+    referenceCode?: string | null;
+    proofUrl?: string | null;
+    notes?: string | null;
+    handedOverAt: string;
+    adminName: string;
+    librarianName: string;
+  }>;
   histories: Array<{
     id: string;
     actorName: string;
@@ -165,7 +186,23 @@ interface BookOption {
   title: string;
   code: string;
   isbn?: string | null;
+  coverImageUrl?: string | null;
+  description?: string | null;
+  publishedYear?: number | null;
+  price?: number | null;
+  language?: string;
+  customFields?: Record<string, string>;
+  authorNames?: string[];
+  categoryIds?: string[];
   totalCopies?: number;
+}
+
+interface SupplierOption {
+  id: string;
+  name: string;
+  country: string;
+  websiteUrl: string;
+  channel: 'DirectSupplier' | 'EcommerceWebsite' | 'PublisherWebsite' | 'Intermediary';
 }
 
 interface DraftItem {
@@ -178,6 +215,8 @@ interface DraftItem {
   edition: string;
   categoryId: string;
   language: string;
+  description: string;
+  coverImageUrl: string;
   proposedQuantity: number;
   unitPrice: number;
   notes: string;
@@ -193,6 +232,8 @@ const STATUS_LABELS: Record<string, string> = {
   PartiallyCompleted: 'Hoàn tất một phần',
   Rejected: 'Đã từ chối',
   Cancelled: 'Đã hủy',
+  InTransit: 'Đang vận chuyển',
+  WaitingSupplement: 'Đang chờ bổ sung',
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -220,10 +261,28 @@ const formatDateTime = (iso?: string | null) => {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
+  }).format(new Date(iso)) + ` ${new Intl.DateTimeFormat('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(new Date(iso))}`;
+};
+
+const formatPreciseDateTime = (iso?: string | null) => {
+  if (!iso) return '—';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
   }).format(new Date(iso));
 };
+
+const ACQUISITION_PAGE_SIZE = 10;
 
 const emptyDraftItem = (): DraftItem => ({
   bookId: '',
@@ -235,6 +294,8 @@ const emptyDraftItem = (): DraftItem => ({
   edition: '',
   categoryId: '',
   language: 'vi',
+  description: '',
+  coverImageUrl: '',
   proposedQuantity: 10,
   unitPrice: 120000,
   notes: '',
@@ -244,7 +305,40 @@ interface Props {
   mode: 'librarian' | 'admin';
 }
 
+const workflowStages = [
+  { status: 'Draft', label: 'Tạo đơn' },
+  { status: 'PendingApproval', label: 'Gửi duyệt' },
+  { status: 'Review', label: 'Admin xem xét' },
+  { status: 'Approved', label: 'Đã phê duyệt' },
+  { status: 'InTransit', label: 'Đang vận chuyển' },
+  { status: 'Completed', label: 'Đã hoàn tất' },
+];
+
+const AcquisitionWorkflow: React.FC<{ detail: AcquisitionDetail }> = ({ detail }) => {
+  const activeIndex = detail.status === 'PendingApproval' ? 2
+    : detail.status === 'Receiving' || detail.status === 'WaitingSupplement' ? 4
+      : detail.status === 'PartiallyCompleted' ? 5
+        : Math.max(0, workflowStages.findIndex((stage) => stage.status === detail.status));
+  const stageHistory = new Map<string, AcquisitionDetail["histories"][number]>();
+  detail.histories.forEach((entry) => {
+    if (entry.toStatus) stageHistory.set(entry.toStatus, entry);
+  });
+  return <section className="acq-workflow">
+    <div className="acq-workflow-heading"><strong>Quy trình xử lý đề xuất nhập sách</strong><span>Theo dõi trạng thái và tiến độ xử lý của phiếu</span></div>
+    <div className="acq-workflow-track">{workflowStages.map((stage, index) => {
+      const isActive = index === activeIndex;
+      const isDone = index < activeIndex;
+      const history = stageHistory.get(stage.status);
+      return <div key={stage.status} className={`acq-workflow-step${isDone ? ' is-done' : ''}${isActive ? ' is-current' : ''}`}>
+        <span className="acq-workflow-dot">{isDone ? '✓' : index + 1}</span>
+        <strong>{stage.label}</strong>
+        {history && <small>{formatDateTime(history.createdAt)} · {history.actorName}</small>}
+      </div>;
+    })}</div>
+  </section>;
+};
 const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
+  const currentUserId = useAuthStore((state) => state.user?.id);
   const accessToken = useAuthStore((s) => s.accessToken);
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -259,10 +353,11 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
   const [summary, setSummary] = useState<AcquisitionSummary | null>(null);
   const [items, setItems] = useState<AcquisitionListItem[]>([]);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
   const [paymentFilter, setPaymentFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
+  const [page, setPage] = useState(1);
 
   const [selectedId, setSelectedId] = useState<string | null>(() => searchParams.get('id'));
   const [detail, setDetail] = useState<AcquisitionDetail | null>(null);
@@ -271,11 +366,14 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
 
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [books, setBooks] = useState<BookOption[]>([]);
+  const [bookMetadata, setBookMetadata] = useState<Record<string, BookOption>>({});
+  const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
 
   // Create / Edit modal state
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [coverUploadingIndex, setCoverUploadingIndex] = useState<number | null>(null);
   const [formTitle, setFormTitle] = useState('');
   const [formType, setFormType] = useState<'Purchase' | 'Donation'>('Purchase');
   const [formSource, setFormSource] = useState<'Domestic' | 'Foreign'>('Domestic');
@@ -295,17 +393,100 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
   const [formPriority, setFormPriority] = useState('Normal');
   const [formItems, setFormItems] = useState<DraftItem[]>([emptyDraftItem()]);
 
+  const routeStatus = searchParams.get('status') || '';
+  const visibleItems = items.filter((item) => !routeStatus || item.status === routeStatus);
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / ACQUISITION_PAGE_SIZE));
+  const pagedItems = visibleItems.slice((page - 1) * ACQUISITION_PAGE_SIZE, page * ACQUISITION_PAGE_SIZE);
+  const statusMetrics = {
+    requestCount: visibleItems.length,
+    proposedBooks: visibleItems.reduce((sum, item) => sum + item.totalProposedQuantity, 0),
+    approvedBooks: visibleItems.reduce((sum, item) => sum + item.totalApprovedQuantity, 0),
+    receivedBooks: visibleItems.reduce((sum, item) => sum + item.totalReceivedQuantity, 0),
+    outstandingBooks: visibleItems.reduce((sum, item) => sum + Math.max(0, item.totalApprovedQuantity - item.totalReceivedQuantity - item.totalCancelledQuantity), 0),
+    approvedAmount: visibleItems.reduce((sum, item) => sum + item.approvedTotalVnd, 0),
+    estimatedAmount: visibleItems.reduce((sum, item) => sum + item.estimatedTotalVnd, 0),
+    paidAmount: visibleItems.reduce((sum, item) => sum + item.actualPaidVnd, 0),
+    priorityCount: visibleItems.filter((item) => item.priority === 'High' || item.priority === 'Urgent').length,
+  };
+  const statusDashboardConfig: Record<string, { title: string; description: string }> = {
+    PendingApproval: { title: 'Phiếu nhập chờ duyệt', description: 'Theo dõi đề xuất đã gửi Admin và ngân sách đang chờ xét duyệt.' },
+    Approved: { title: 'Phiếu nhập đã duyệt', description: 'Theo dõi các đề xuất đã được duyệt và chuẩn bị đặt hàng.' },
+    InTransit: { title: 'Đơn nhập đang vận chuyển', description: 'Theo dõi số sách đang giao và khối lượng còn chờ tiếp nhận.' },
+    Receiving: { title: 'Xác nhận giao hàng', description: 'Theo dõi hàng đã nhận và các phiếu cần xác nhận hoàn tất.' },
+    WaitingSupplement: { title: 'Phiếu đang chờ bổ sung', description: 'Theo dõi số lượng thiếu, sách lỗi và tiến độ nhà cung cấp bổ sung.' },
+    Completed: { title: 'Phiếu nhập đã hoàn tất', description: 'Tổng hợp số sách đã nhận và chi phí của các phiếu hoàn tất.' },
+    PartiallyCompleted: { title: 'Phiếu hoàn tất một phần', description: 'Theo dõi các phiếu đã kết thúc nhưng còn số lượng hủy hoặc thiếu.' },
+  };
+  const statusDashboardCards: Record<string, Array<{ label: string; value: string; note: string }>> = {
+    PendingApproval: [
+      { label: 'Phiếu chờ Admin duyệt', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Đề xuất đang chờ quyết định' },
+      { label: 'Đầu sách đề xuất', value: statusMetrics.proposedBooks.toLocaleString('vi-VN'), note: 'Tổng số cuốn trong các phiếu' },
+      { label: 'Ngân sách đề xuất', value: formatMoney(statusMetrics.estimatedAmount), note: 'Theo chi phí ban đầu' },
+      { label: 'Phiếu ưu tiên cao', value: statusMetrics.priorityCount.toLocaleString('vi-VN'), note: 'Mức cao hoặc khẩn cấp' },
+    ],
+    Approved: [
+      { label: 'Phiếu đã duyệt', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Sẵn sàng làm việc với nhà cung cấp' },
+      { label: 'Số cuốn được duyệt', value: statusMetrics.approvedBooks.toLocaleString('vi-VN'), note: 'Tổng số lượng Admin chốt' },
+      { label: 'Ngân sách được duyệt', value: formatMoney(statusMetrics.approvedAmount), note: 'Theo số lượng đã duyệt' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Đã ghi nhận đạt chuẩn vào kho' },
+    ],
+    InTransit: [
+      { label: 'Đơn đang vận chuyển', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Đang trên đường giao đến thư viện' },
+      { label: 'Số cuốn còn chờ nhận', value: statusMetrics.outstandingBooks.toLocaleString('vi-VN'), note: 'Chưa tiếp nhận đủ theo phê duyệt' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Đã kiểm tra và ghi nhận' },
+      { label: 'Giá trị được duyệt', value: formatMoney(statusMetrics.approvedAmount), note: 'Tổng ngân sách các đơn vận chuyển' },
+    ],
+    Receiving: [
+      { label: 'Phiếu cần xác nhận', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Hàng đã tiếp nhận, chờ xác nhận cuối' },
+      { label: 'Số cuốn được duyệt', value: statusMetrics.approvedBooks.toLocaleString('vi-VN'), note: 'Khối lượng của các phiếu đang xử lý' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Đã kiểm tra và ghi nhận vào kho' },
+      { label: 'Giá trị được duyệt', value: formatMoney(statusMetrics.approvedAmount), note: 'Ngân sách các phiếu chờ xác nhận' },
+    ],
+    WaitingSupplement: [
+      { label: 'Phiếu chờ bổ sung', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Đang chờ nhà cung cấp xử lý' },
+      { label: 'Số cuốn còn thiếu', value: statusMetrics.outstandingBooks.toLocaleString('vi-VN'), note: 'Chưa nhận đủ theo phê duyệt' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Đã ghi nhận qua các đợt giao' },
+      { label: 'Giá trị được duyệt', value: formatMoney(statusMetrics.approvedAmount), note: 'Ngân sách của các phiếu chờ bổ sung' },
+    ],
+    Completed: [
+      { label: 'Phiếu hoàn tất', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Đã xác nhận hoàn tất giao nhận' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Tổng số cuốn đạt chuẩn' },
+      { label: 'Giá trị được duyệt', value: formatMoney(statusMetrics.approvedAmount), note: 'Theo phê duyệt của Admin' },
+      { label: 'Thực chi nhà cung cấp', value: formatMoney(statusMetrics.paidAmount), note: 'Tổng tiền đã thanh toán' },
+    ],
+    PartiallyCompleted: [
+      { label: 'Phiếu hoàn tất một phần', value: statusMetrics.requestCount.toLocaleString('vi-VN'), note: 'Đã kết thúc với thiếu/hủy một phần' },
+      { label: 'Số cuốn đã nhận', value: statusMetrics.receivedBooks.toLocaleString('vi-VN'), note: 'Đã ghi nhận đạt chuẩn' },
+      { label: 'Số cuốn đã hủy', value: visibleItems.reduce((sum, item) => sum + item.totalCancelledQuantity, 0).toLocaleString('vi-VN'), note: 'Không nhập kho theo phiếu này' },
+      { label: 'Thực chi nhà cung cấp', value: formatMoney(statusMetrics.paidAmount), note: 'Tổng tiền đã thanh toán' },
+    ],
+  };
+  const activeStatusDashboard = statusDashboardConfig[routeStatus];
+  const activeStatusCards = statusDashboardCards[routeStatus] ?? [];
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, paymentFilter, typeFilter, sourceFilter]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
   // Admin review state
   const [reviewNote, setReviewNote] = useState('');
+  const [reviewPaymentTerms, setReviewPaymentTerms] = useState<'Prepay' | 'PayAfterInspection'>('Prepay');
+  const [proposalViewOpen, setProposalViewOpen] = useState(false);
+  const [supplierPaymentsOpen, setSupplierPaymentsOpen] = useState(false);
   const [approvalQtyMap, setApprovalQtyMap] = useState<Record<string, number>>({});
 
   // Admin payment / refund modal
   const [payOpen, setPayOpen] = useState(false);
-  const [payType, setPayType] = useState<'Payment' | 'Refund'>('Payment');
+  const [payType, setPayType] = useState<'FundHandover' | 'SupplierPayment' | 'Refund'>('FundHandover');
   const [payAmountVnd, setPayAmountVnd] = useState(0);
-  const [payMethod, setPayMethod] = useState('Chuyển khoản ngân hàng');
+  const [payMethod, setPayMethod] = useState('Cash');
   const [payRef, setPayRef] = useState('');
   const [payProofUrl, setPayProofUrl] = useState('');
+  const [payProofUploading, setPayProofUploading] = useState(false);
   const [payNotes, setPayNotes] = useState('');
 
   // Librarian receive batch modal
@@ -324,10 +505,13 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set('search', search.trim());
-      if (statusFilter) params.set('status', statusFilter);
+
       if (paymentFilter) params.set('paymentStatus', paymentFilter);
       if (typeFilter) params.set('type', typeFilter);
       if (sourceFilter) params.set('source', sourceFilter);
+      const routeStatus = searchParams.get('status');
+      if (routeStatus) params.set('status', routeStatus);
+      else if (statusFilter) params.set('status', statusFilter);
       const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions?${params}`, { headers });
       const body = await parseApiResponse<ApiEnvelope<{ summary: AcquisitionSummary; items: AcquisitionListItem[] }>>(res);
       if (!res.ok || !body?.success || !body.data) throw new Error(body?.error || 'Không tải được danh sách nhập sách.');
@@ -338,7 +522,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     } finally {
       setLoading(false);
     }
-  }, [headers, paymentFilter, search, showToast, sourceFilter, statusFilter, typeFilter]);
+  }, [headers, paymentFilter, search, searchParams, showToast, sourceFilter, statusFilter, typeFilter]);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -371,10 +555,24 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     if (mode !== 'librarian' || !accessToken) return;
     void Promise.all([
       fetch(`${API_BASE_URL}/api/v1/categories`, { headers }).then((r) => parseApiResponse<ApiEnvelope<CategoryOption[]>>(r)),
-      fetch(`${API_BASE_URL}/api/v1/books?page=1&pageSize=100`, { headers }).then((r) => parseApiResponse<ApiEnvelope<BookOption[]>>(r)),
-    ]).then(([catRes, bookRes]) => {
+      fetch(`${API_BASE_URL}/api/v1/books?page=1&pageSize=500`, { headers }).then((r) => parseApiResponse<ApiEnvelope<BookOption[]>>(r)),
+      fetch(`${API_BASE_URL}/api/v1/acquisition-suppliers`, { headers }).then((r) => parseApiResponse<ApiEnvelope<SupplierOption[]>>(r)),
+    ]).then(([catRes, bookRes, supplierRes]) => {
       if (catRes?.data) setCategories(catRes.data);
       if (bookRes?.data) setBooks(bookRes.data);
+      if (supplierRes?.data) setSuppliers(supplierRes.data);
+      if (bookRes?.data) {
+        const booksToEnrich = bookRes.data.filter((book) => !book.authorNames || !book.categoryIds);
+        for (let start = 0; start < booksToEnrich.length; start += 10) {
+          void Promise.all(booksToEnrich.slice(start, start + 10).map(async (book) => {
+            try {
+              const response = await fetch(`${API_BASE_URL}/api/v1/books/${book.id}`, { headers });
+              const detailBody = await parseApiResponse<ApiEnvelope<BookOption>>(response);
+              if (detailBody?.data) setBookMetadata((previous) => ({ ...previous, [book.id]: detailBody.data! }));
+            } catch { /* Keep basic catalog information if detail lookup fails. */ }
+          }));
+        }
+      }
     }).catch(() => {});
   }, [accessToken, headers, mode]);
 
@@ -430,6 +628,8 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
       edition: i.edition || '',
       categoryId: i.categoryId || '',
       language: i.language || 'vi',
+      description: i.description || '',
+      coverImageUrl: i.coverImageUrl || '',
       proposedQuantity: i.proposedQuantity,
       unitPrice: i.unitPrice,
       notes: i.notes || '',
@@ -455,7 +655,36 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     }
   };
 
+  const handleUploadBookCover = async (index: number, file: File) => {
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      showToast({ type: 'error', title: 'Ảnh bìa không hợp lệ', message: 'Chọn ảnh JPG, PNG, WEBP hoặc GIF, tối đa 10 MB.' });
+      return;
+    }
+    setCoverUploadingIndex(index);
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/v1/acquisitions/upload-proof`, { method: 'POST', headers, body: fd });
+      const body = await parseApiResponse<ApiEnvelope<{ url: string }>>(response);
+      if (!response.ok || !body?.success || !body.data?.url) throw new Error(body?.error || 'Không tải được ảnh bìa.');
+      setFormItems((previous) => previous.map((item, itemIndex) => itemIndex === index ? { ...item, coverImageUrl: body.data!.url } : item));
+      showToast({ type: 'success', title: 'Đã tải ảnh bìa', message: 'Ảnh đã được đính kèm vào đầu sách đề xuất.' });
+    } catch (error) {
+      showToast({ type: 'error', title: 'Không tải được ảnh bìa', message: error instanceof Error ? error.message : 'Vui lòng thử lại.' });
+    } finally {
+      setCoverUploadingIndex(null);
+    }
+  };
+
   const handleSaveRequest = async (submitNow: boolean) => {
+    if (formItems.some((item) => !item.coverImageUrl.trim())) {
+      showToast({ type: 'error', title: 'Thiếu ảnh bìa sách', message: 'Tải ảnh bìa cho từng đầu sách trước khi lưu đề xuất.' });
+      return;
+    }
+    if (coverUploadingIndex !== null) {
+      showToast({ type: 'error', title: 'Ảnh bìa đang tải lên', message: 'Chờ ảnh tải xong rồi lưu đề xuất.' });
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -487,6 +716,8 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
           edition: it.edition || null,
           categoryId: it.categoryId || null,
           language: it.language || 'vi',
+          description: it.description || null,
+          coverImageUrl: it.coverImageUrl || null,
           proposedQuantity: Number(it.proposedQuantity) || 1,
           unitPrice: Number(it.unitPrice) || 0,
           notes: it.notes || null,
@@ -525,6 +756,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
         body: JSON.stringify({
           decision,
           note: reviewNote,
+          paymentTerms: decision === 'Approve' ? reviewPaymentTerms : undefined,
           itemApprovals: detail.items.map((i) => ({ itemId: i.id, approvedQuantity: approvalQtyMap[i.id] ?? i.proposedQuantity })),
         }),
       });
@@ -544,39 +776,107 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     }
   };
 
+  const handleRequestPaymentMeeting = async () => {
+    if (!detail || mode !== 'admin') return;
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/${detail.id}/request-payment-meeting`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const body = await parseApiResponse<ApiEnvelope<{ recipientCount: number }>>(res);
+      if (!res.ok || !body?.success) throw new Error(body?.error || 'Không gửi được thông báo cho thủ thư.');
+      showToast({ type: 'success', title: 'Đã mời thủ thư đến văn phòng', message: `Đã gửi thông báo cho ${body.data?.recipientCount ?? 0} thủ thư về khoản ${formatMoney(Math.max(0, detail.approvedTotalVnd - detail.totalFundTransferredVnd))}.` });
+      await loadDetail(detail.id);
+    } catch (err) {
+      showToast({ type: 'error', title: 'Không gửi được lời mời', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
+    } finally { setSaving(false); }
+  };
+
+  const handleUploadPaymentReceipt = async (file: File) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      showToast({ type: 'error', title: '\u1ea2nh bi\u00ean lai kh\u00f4ng h\u1ee3p l\u1ec7', message: 'Ch\u1ecdn \u1ea3nh JPG, PNG ho\u1eb7c WEBP.' });
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      showToast({ type: 'error', title: 'T\u1ec7p qu\u00e1 l\u1edbn', message: '\u1ea2nh bi\u00ean lai t\u1ed1i \u0111a 10MB.' });
+      return;
+    }
+    setPayProofUploading(true);
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/upload-payment-receipt`, { method: 'POST', headers, body: fd });
+      const body = await parseApiResponse<ApiEnvelope<{ url: string }>>(res);
+      if (!res.ok || !body?.success || !body.data?.url) throw new Error(body?.error || 'Không tải được ảnh biên lai.');
+      setPayProofUrl(body.data.url);
+      showToast({ type: 'success', title: '\u0110\u00e3 l\u01b0u \u1ea3nh bi\u00ean lai', message: 'Ch\u1ee9ng t\u1eeb s\u1ebd \u0111\u01b0\u1ee3c g\u1eafn v\u1edbi giao d\u1ecbch t\u00e0i ch\u00ednh.' });
+    } catch (err) {
+      showToast({ type: 'error', title: 'Không tải được biên lai', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
+    } finally {
+      setPayProofUploading(false);
+    }
+  };
+
   const handleRecordPayment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!detail) return;
+    const isFundHandover = payType === 'FundHandover';
+    if (payAmountVnd <= 0) {
+      showToast({ type: 'error', title: '\u0053\u1ed1 ti\u1ec1n kh\u00f4ng h\u1ee3p l\u1ec7', message: 'Nh\u1eadp s\u1ed1 ti\u1ec1n l\u1edbn h\u01a1n 0.' });
+      return;
+    }
+    if (isFundHandover && payMethod === 'BankTransfer' && !payProofUrl) {
+      showToast({ type: 'error', title: '\u0054hi\u1ebfu bi\u00ean lai', message: 'T\u1ea3i \u1ea3nh bi\u00ean lai chuy\u1ec3n kho\u1ea3n tr\u01b0\u1edbc khi x\u00e1c nh\u1eadn.' });
+      return;
+    }
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/${detail.id}/payments`, {
+      const url = isFundHandover
+        ? `${API_BASE_URL}/api/v1/acquisitions/${detail.id}/fund-handovers`
+        : `${API_BASE_URL}/api/v1/acquisitions/${detail.id}/payments`;
+      const bodyPayload = isFundHandover
+        ? {
+            amountVnd: Number(payAmountVnd),
+            paymentMethod: payMethod,
+            referenceCode: payRef || null,
+            proofUrl: payProofUrl || null,
+            notes: payNotes || null,
+          }
+        : {
+            paymentType: payType === 'Refund' ? 1 : 0,
+            amountVnd: Number(payAmountVnd),
+            originalAmount: Number(payAmountVnd),
+            currency: 'VND',
+            paymentMethod: payMethod,
+            referenceCode: payRef || null,
+            proofUrl: payProofUrl || null,
+            notes: payNotes || null,
+          };
+      const res = await fetch(url, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paymentType: payType === 'Refund' ? 1 : 0,
-          amountVnd: Number(payAmountVnd),
-          originalAmount: Number(payAmountVnd),
-          currency: 'VND',
-          paymentMethod: payMethod,
-          referenceCode: payRef || null,
-          proofUrl: payProofUrl || null,
-          notes: payNotes || null,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       const body = await parseApiResponse<ApiEnvelope<unknown>>(res);
-      if (!res.ok || !body?.success) throw new Error(body?.error || 'Không thể ghi nhận giao dịch.');
+      if (!res.ok || !body?.success) throw new Error(body?.error || 'Không thể lưu giao dịch.');
+      const successTitle = isFundHandover
+        ? '\u0110\u00e3 ghi nh\u1eadn b\u00e0n giao ti\u1ec1n'
+        : payType === 'Refund' ? '\u0110\u00e3 ghi nh\u1eadn ho\u00e0n ti\u1ec1n' : '\u0110\u00e3 ghi nh\u1eadn thanh to\u00e1n nh\u00e0 cung c\u1ea5p';
       showToast({
         type: 'success',
-        title: payType === 'Payment' ? 'Đã ghi nhận thanh toán' : 'Đã ghi nhận hoàn tiền',
-        message: `Số tiền: ${formatMoney(payAmountVnd)}`,
+        title: successTitle,
+        message: `${formatMoney(payAmountVnd)}${isFundHandover ? ` \u0111\u00e3 b\u00e0n giao cho ${detail.createdByName}.` : ''}`,
       });
       setPayOpen(false);
       setPayRef('');
       setPayNotes('');
       setPayProofUrl('');
+      setPayProofUploading(false);
       await Promise.all([loadList(), loadDetail(detail.id)]);
     } catch (err) {
-      showToast({ type: 'error', title: 'Lỗi ghi nhận tài chính', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
+      showToast({ type: 'error', title: 'Không thể lưu giao dịch', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
     } finally {
       setSaving(false);
     }
@@ -584,6 +884,10 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
 
   const openReceiveModal = () => {
     if (!detail) return;
+    if (!detail.items.some((item) => item.remainingQuantity > 0)) {
+      showToast({ type: 'info', title: 'Đã nhận đủ số lượng', message: 'Phiếu không còn sách chờ tiếp nhận. Hãy hoàn tất bước thanh toán/chứng từ nếu còn thiếu.' });
+      return;
+    }
     const init: Record<string, { delivered: number; accepted: number; damaged: number; wrong: number; notes: string }> = {};
     for (const item of detail.items) {
       init[item.id] = {
@@ -643,23 +947,38 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     }
   };
 
-  const handleFinishReceiving = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const handleDeliveryDecision = async (decision: 'Completed' | 'WaitingSupplement', note = '') => {
     if (!detail) return;
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/${detail.id}/finish-receiving`, {
+      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/${detail.id}/delivery-status`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: finishReason }),
+        body: JSON.stringify({ decision, note }),
       });
       const body = await parseApiResponse<ApiEnvelope<unknown>>(res);
-      if (!res.ok || !body?.success) throw new Error(body?.error || 'Không thể kết thúc nhận hàng.');
-      showToast({ type: 'success', title: 'Đã kết thúc tiếp nhận', message: 'Phần sách thiếu đã được ghi nhận hết hàng để theo dõi hoàn tiền / mua bù.' });
+      if (!res.ok || !body?.success) throw new Error(body?.error || 'Không thể cập nhật trạng thái giao hàng.');
+      showToast({ type: 'success', title: decision === 'Completed' ? 'Đã xác nhận hoàn tất' : 'Đã báo chờ bổ sung', message: `Phiếu ${detail.code} đã được cập nhật và thông báo cho Admin.` });
       setFinishOpen(false);
       await Promise.all([loadList(), loadDetail(detail.id)]);
     } catch (err) {
-      showToast({ type: 'error', title: 'Lỗi kết thúc nhận hàng', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
+      showToast({ type: 'error', title: 'Không thể cập nhật giao hàng', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMarkInTransit = async () => {
+    if (!detail) return;
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/acquisitions/${detail.id}/shipping`, { method: 'POST', headers });
+      const body = await parseApiResponse<ApiEnvelope<unknown>>(res);
+      if (!res.ok || !body?.success) throw new Error(body?.error || body?.message || `Request failed (HTTP ${res.status})`);
+      showToast({ type: 'success', title: 'Đã cập nhật vận chuyển', message: `Phiếu ${detail.code} đang vận chuyển. Admin đã được thông báo.` });
+      await Promise.all([loadList(), loadDetail(detail.id)]);
+    } catch (err) {
+      showToast({ type: 'error', title: 'Không thể cập nhật vận chuyển', message: err instanceof Error ? err.message : 'Vui lòng thử lại.' });
     } finally {
       setSaving(false);
     }
@@ -712,42 +1031,82 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
     return Math.round(itemsSum + ((Number(formShippingFee) || 0) + (Number(formTaxFee) || 0)) * rate);
   }, [formCurrency, formExchangeRate, formItems, formShippingFee, formTaxFee, formType]);
 
+  const formatEditableMoney = (value: number) => value ? new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(value) : '';
+  const parseEditableMoney = (value: string) => Number(value.replace(/[^0-9]/g, '')) || 0;
+  const supplierPaymentProofExists = Boolean(detail?.payments.some((payment) => payment.paymentType === 'Payment' && payment.proofUrl));
+
+  const chooseSupplier = (supplierId: string) => {
+    const supplier = suppliers.find((item) => item.id === supplierId);
+    if (!supplier) {
+      setFormSupplierName('');
+      setFormWebsiteName('');
+      return;
+    }
+    setFormSupplierName(supplier.name);
+    setFormSellerCountry(supplier.country);
+    setFormWebsiteName(supplier.websiteUrl);
+    setFormChannel(supplier.channel);
+    setFormSource(['Việt Nam', 'Hoa Kỳ', 'Vương quốc Anh', 'Nhật Bản', 'Trung Quốc', 'Đức', 'Pháp'].includes(supplier.country) ? (supplier.country === 'Việt Nam' ? 'Domestic' : 'Foreign') : 'Foreign');
+  };
+
+  const chooseBook = (index: number, bookId: string) => {
+    const chosen = bookMetadata[bookId] || books.find((book) => book.id === bookId);
+    setFormItems((prev) => prev.map((row, i) => i === index ? chosen ? {
+      ...row,
+      bookId,
+      bookTitle: chosen.title,
+      isbn: chosen.isbn || '',
+      author: chosen.authorNames?.join(', ') || '',
+      categoryId: chosen.categoryIds?.[0] || '',
+      publishYear: chosen.publishedYear ? String(chosen.publishedYear) : '',
+      language: chosen.language || 'vi',
+      description: chosen.description || '',
+      coverImageUrl: chosen.coverImageUrl || '',
+      publisher: chosen.customFields?.publisher || chosen.customFields?.Publisher || '',
+      edition: chosen.customFields?.edition || chosen.customFields?.Edition || '',
+    } : { ...row, bookId: '', bookTitle: '', isbn: '', author: '', categoryId: '', publishYear: '', language: 'vi', description: '', coverImageUrl: '' } : row));
+  };
+
   const selectRow = (id: string | null) => {
     setSelectedId(id);
-    if (id) setSearchParams({ id });
+    if (id) {
+      setDetail(null);
+      setSearchParams({ id });
+    }
     else setSearchParams({});
   };
 
   return (
     <div className="acq-page">
-      <header className="acq-hero">
+      {!selectedId && <header className="acq-hero">
         <div>
           <p className="acq-eyebrow">{mode === 'admin' ? 'QUẢN TRỊ HỆ THỐNG · TÀI CHÍNH & KHO SÁCH' : 'KHÔNG GIAN THỦ THƯ · QUẢN LÝ NHẬP SÁCH'}</p>
-          <h1>{mode === 'admin' ? 'Duyệt yêu cầu & Chi phí nhập sách' : 'Yêu cầu nhập sách & Tiếp nhận kho'}</h1>
+          <h1>{mode === 'admin' ? 'Duyệt yêu cầu & Chi phí nhập sách' : activeStatusDashboard?.title ?? 'Yêu cầu nhập sách & Tiếp nhận kho'}</h1>
           <p>
             {mode === 'admin'
               ? 'Phê duyệt đề xuất mua sách trong nước/nước ngoài, ghi nhận thanh toán, chứng từ và theo dõi hoàn tiền độc lập.'
-              : 'Lập đề xuất mua sách (1 phiếu = 1 nhà cung cấp/website), tiếp nhận nhiều đợt vào kho, xử lý thiếu hàng & mua bù.'}
+              : activeStatusDashboard?.description ?? 'Lập đề xuất mua sách (1 phiếu = 1 nhà cung cấp/website), tiếp nhận nhiều đợt vào kho, xử lý thiếu hàng & mua bù.'}
           </p>
         </div>
         <div className="acq-hero-actions">
           {mode === 'librarian' && (
-            <>
+            <div className="acq-create-actions">
               <button type="button" className="acq-btn acq-btn-primary" onClick={() => openCreateModal('Purchase')}>
-                <ShoppingCart size={16} /> Tạo đề xuất mua sách
+                <ShoppingCart size={16} /> Tạo phiếu mua sách
               </button>
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => openCreateModal('Donation')}>
                 <Gift size={16} /> Nhập sách tặng / biếu
               </button>
-            </>
+              <Link className="acq-btn acq-btn-secondary" to="/librarian/books/acquisition-suppliers">Quản lý nhà cung cấp</Link>
+            </div>
           )}
           <button type="button" className="acq-btn acq-btn-secondary" onClick={() => void loadList()}>
             <RefreshCw size={15} /> Làm mới
           </button>
         </div>
-      </header>
+      </header>}
 
-      <section className="acq-kpi-grid">
+      {!selectedId && !routeStatus && <section className="acq-kpi-grid">
         <article className="acq-kpi-card">
           <small>Tổng số phiếu nhập</small>
           <strong>{summary?.totalCount ?? 0}</strong>
@@ -756,7 +1115,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
         <article className="acq-kpi-card">
           <small>Tổng chi phí đã duyệt</small>
           <strong>{formatMoney(summary?.totalApprovedVnd)}</strong>
-          <span>Dự kiến ban đầu: {formatMoney(summary?.totalEstimatedVnd)}</span>
+          <span>Dự kiến ban đầu của cùng các phiếu: {formatMoney(summary?.totalEstimatedVnd)}</span>
         </article>
         <article className="acq-kpi-card">
           <small>Chi phí thực chi (ròng)</small>
@@ -768,15 +1127,29 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
           <strong>{formatMoney(Math.max(0, (summary?.totalRefundRequiredVnd ?? 0) - (summary?.totalRefundReceivedVnd ?? 0)))}</strong>
           <span>Cần hoàn: {formatMoney(summary?.totalRefundRequiredVnd)} · Đã nhận: {formatMoney(summary?.totalRefundReceivedVnd)}</span>
         </article>
-      </section>
+      </section>}
+
+      {!selectedId && routeStatus && activeStatusDashboard && <section className={`acq-status-dashboard acq-status-dashboard--${routeStatus.toLowerCase()}`}>
+        <header><span>BẢNG ĐIỀU KHIỂN THEO TRẠNG THÁI</span><h2>{activeStatusDashboard.title}</h2><p>{activeStatusDashboard.description}</p></header>
+        <div className="acq-kpi-grid">
+          {activeStatusCards.map((card) => <article className="acq-kpi-card" key={card.label}>
+            <small>{card.label}</small>
+            <strong>{card.value}</strong>
+            <span>{card.note}</span>
+          </article>)}
+        </div>
+      </section>}
 
       {selectedId && detail ? (
         <section className="acq-panel">
-          <div className="acq-detail-header">
+         <div className="acq-detail-back-row">
+           <button type="button" className="acq-btn acq-btn-secondary" onClick={() => selectRow(null)}>
+             <ArrowLeft size={15} /> Quay lại danh sách
+           </button>
+         </div>
+         {mode === 'admin' && detail.type === 'Purchase' && <AcquisitionWorkflow detail={detail} />}
+         <div className="acq-detail-header">
             <div>
-              <button type="button" className="acq-btn acq-btn-secondary" style={{ marginBottom: 10 }} onClick={() => selectRow(null)}>
-                <ArrowLeft size={15} /> Quay lại danh sách
-              </button>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 18 }}>{detail.code} — {detail.title}</strong>
                 <span className={`acq-badge acq-badge--${detail.status.toLowerCase()}`}>{STATUS_LABELS[detail.status] ?? detail.status}</span>
@@ -790,23 +1163,56 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               </p>
             </div>
 
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {mode === 'librarian' && (detail.status === 'Draft' || detail.status === 'NeedsRevision') && (
+            <div className="acq-detail-actions">
+              {mode === 'admin' && <button type="button" className="acq-btn acq-btn-violet" onClick={() => setProposalViewOpen(true)}>Xem đơn đề xuất</button>}
+              {mode === 'librarian' && detail.createdById === currentUserId && ['Draft', 'NeedsRevision', 'PendingApproval'].includes(detail.status) && (
                 <>
-                  <button type="button" className="acq-btn acq-btn-secondary" onClick={() => openEditModal(detail)}>Chỉnh sửa</button>
-                  <button type="button" className="acq-btn acq-btn-primary" disabled={saving} onClick={() => void handleSubmitDraft()}>
-                    <Send size={15} /> Gửi Admin duyệt
-                  </button>
+                  <button type="button" className="acq-btn acq-btn-secondary" onClick={() => openEditModal(detail)}>Sửa đơn</button>
+                  {detail.status !== 'PendingApproval' && (
+                    <button type="button" className="acq-btn acq-btn-primary" disabled={saving} onClick={() => void handleSubmitDraft()}>
+                      <Send size={15} /> Gửi Admin duyệt
+                    </button>
+                  )}
                 </>
               )}
-              {mode === 'librarian' && (detail.status === 'Approved' || detail.status === 'Receiving') && (
+              {mode === 'librarian' && detail.type === 'Purchase' && detail.paymentTerms === 'Prepay'
+                && ['Approved', 'InTransit', 'Receiving', 'WaitingSupplement'].includes(detail.status)
+                && detail.totalFundTransferredVnd > detail.actualPaidVnd && detail.actualPaidVnd < detail.approvedTotalVnd && (
+                <button type="button" className="acq-btn acq-btn-blue" onClick={() => {
+                  setPayType('SupplierPayment');
+                  setPayMethod('BankTransfer');
+                  setPayAmountVnd(Math.min(detail.approvedTotalVnd - detail.actualPaidVnd, detail.totalFundTransferredVnd - detail.actualPaidVnd));
+                  setPayProofUrl('');
+                  setPayOpen(true);
+                }}>
+                  <CreditCard size={15} /> Ghi nhận đã thanh toán nhà cung cấp
+                </button>
+              )}
+              {mode === 'librarian' && detail.type === 'Purchase' && detail.paymentTerms === 'PayAfterInspection'
+                && detail.status === 'Receiving' && detail.actualPaidVnd < detail.approvedTotalVnd && (
+                <button type="button" className="acq-btn acq-btn-blue" onClick={() => {
+                  setPayType('SupplierPayment');
+                  setPayMethod('BankTransfer');
+                  setPayAmountVnd(detail.approvedTotalVnd - detail.actualPaidVnd);
+                  setPayProofUrl('');
+                  setPayOpen(true);
+                }}>
+                  <CreditCard size={15} /> Ghi nhận đã thanh toán nhà cung cấp
+                </button>
+              )}
+              {mode === 'librarian' && detail.type === 'Purchase' && detail.status === 'Approved' && (detail.paymentTerms !== 'Prepay' || detail.totalFundTransferredVnd >= detail.approvedTotalVnd) && (
+                <button type="button" className="acq-btn acq-btn-primary" disabled={saving} onClick={() => void handleMarkInTransit()}>
+                  <ExternalLink size={15} /> Đã đặt hàng · Đang vận chuyển
+                </button>
+              )}
+              {mode === 'librarian' && ['InTransit', 'Receiving', 'WaitingSupplement'].includes(detail.status) && (
                 <>
-                  <button type="button" className="acq-btn acq-btn-green" onClick={openReceiveModal}>
-                    <PackageCheck size={15} /> Tiếp nhận đợt hàng
-                  </button>
-                  <button type="button" className="acq-btn acq-btn-warn" onClick={() => setFinishOpen(true)}>
-                    Kết thúc nhận (Thiếu / Hết hàng)
-                  </button>
+                  {detail.items.some((item) => item.remainingQuantity > 0) && (
+                    <button type="button" className="acq-btn acq-btn-green" onClick={openReceiveModal}>
+                      <PackageCheck size={15} /> {detail.status === 'WaitingSupplement' ? 'Ghi nhận hàng bổ sung' : 'Kiểm tra / tiếp nhận hàng'}
+                    </button>
+                  )}
+                  <button type="button" className="acq-btn acq-btn-warn" onClick={() => setFinishOpen(true)}>Báo vấn đề / chờ bổ sung</button>
                 </>
               )}
               {mode === 'librarian' && detail.status === 'PartiallyCompleted' && detail.items.some((i) => i.cancelledQuantity > 0) && (
@@ -814,39 +1220,27 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                   <Plus size={15} /> Tạo phiếu mua bù phần thiếu
                 </button>
               )}
-              {mode === 'librarian' && (detail.status === 'Receiving' || detail.status === 'Completed' || detail.status === 'PartiallyCompleted') && (
+              {mode === 'librarian' && (detail.status === 'InTransit' || detail.status === 'WaitingSupplement' || detail.status === 'Receiving' || detail.status === 'Completed' || detail.status === 'PartiallyCompleted') && (
                 <Link className="acq-btn acq-btn-secondary" to="/librarian/books/copies?tab=sorting">
                   Mở Quản lý kho để xếp kệ <ExternalLink size={14} />
                 </Link>
               )}
-              {mode === 'admin' && detail.type === 'Purchase' && ['Approved', 'Receiving', 'Completed', 'PartiallyCompleted', 'Cancelled'].includes(detail.status) && (
-                <>
-                  <button
-                    type="button"
-                    className="acq-btn acq-btn-green"
-                    onClick={() => {
-                      setPayType('Payment');
-                      setPayAmountVnd(Math.max(0, detail.approvedTotalVnd - detail.actualPaidVnd));
-                      setPayOpen(true);
-                    }}
-                  >
-                    <CreditCard size={15} /> Ghi nhận thanh toán
-                  </button>
-                  <button
-                    type="button"
-                    className="acq-btn acq-btn-warn"
-                    onClick={() => {
-                      setPayType('Refund');
-                      setPayAmountVnd(Math.max(0, detail.refundRequiredVnd - detail.refundReceivedVnd));
-                      setPayOpen(true);
-                    }}
-                  >
-                    Ghi nhận hoàn tiền
-                  </button>
-                </>
-              )}
             </div>
           </div>
+
+          {mode === 'librarian' && detail.status === 'Approved' && detail.paymentTerms === 'Prepay' && detail.totalFundTransferredVnd < detail.approvedTotalVnd && (
+            <div className="acq-banner acq-banner--warn" role="status" style={{ marginTop: 12 }}>
+              <span><strong>{'Ch\u01b0a th\u1ec3 chuy\u1ec3n sang \u0111ang v\u1eadn chuy\u1ec3n.'}</strong>{' Admin c\u1ea7n b\u00e0n giao v\u00e0 ghi nh\u1eadn \u0111\u1ee7 kho\u1ea3n ti\u1ec1n tr\u01b0\u1edbc ('}{formatMoney(detail.approvedTotalVnd - detail.totalFundTransferredVnd)}{'). Sau \u0111\u00f3, n\u00fat c\u1eadp nh\u1eadt v\u1eadn chuy\u1ec3n s\u1ebd \u0111\u01b0\u1ee3c m\u1edf.'}</span>
+            </div>
+          )}
+
+          {mode === 'librarian' && detail.type === 'Purchase' && detail.status === 'Receiving' && detail.items.every((item) => item.receivedQuantity + item.cancelledQuantity >= item.approvedQuantity) && (detail.actualPaidVnd < detail.approvedTotalVnd || !supplierPaymentProofExists) && (
+            <div className="acq-banner acq-banner--warn" role="status" style={{ marginTop: 12 }}>
+              <span>{detail.paymentTerms === 'Prepay' && detail.totalFundTransferredVnd >= detail.approvedTotalVnd
+                ? 'Đã nhận đủ sách đạt chuẩn vào kho. Hãy ghi nhận khoản thủ thư đã thanh toán cho nhà cung cấp và tải chứng từ; phiếu sẽ tự hoàn tất khi đủ tiền và có chứng từ.'
+                : 'Đã nhận đủ sách đạt chuẩn vào kho. Hãy ghi nhận thanh toán cho nhà cung cấp và tải chứng từ; phiếu sẽ tự hoàn tất khi thanh toán đủ.'}</span>
+            </div>
+          )}
 
           {detail.adminNote && (
             <div className={`acq-banner ${detail.status === 'Rejected' ? 'acq-banner--danger' : 'acq-banner--warn'}`} style={{ marginTop: 14 }}>
@@ -867,20 +1261,20 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               <span>Loại / Nguồn nhập</span>
               <strong>{detail.type === 'Donation' ? 'Sách Tặng / Biếu' : `Mua sách · ${detail.source === 'Foreign' ? 'Nước ngoài' : 'Trong nước'}`}</strong>
             </div>
-            <div>
+            {(detail.type === 'Donation' ? detail.donorName : (detail.supplierName || detail.websiteName)) && <div>
               <span>{detail.type === 'Donation' ? 'Người / Đơn vị tặng' : 'Nhà cung cấp / Website'}</span>
-              <strong>{detail.type === 'Donation' ? (detail.donorName || '—') : (detail.supplierName || detail.websiteName || '—')}</strong>
-            </div>
+              <strong>{detail.type === 'Donation' ? detail.donorName : (detail.supplierName || detail.websiteName)}</strong>
+            </div>}
             {detail.type === 'Purchase' && (
               <>
                 <div>
                   <span>Hình thức mua</span>
                   <strong>{CHANNEL_LABELS[detail.channel] ?? detail.channel}</strong>
                 </div>
-                <div>
-                  <span>Mã đơn hàng / Quốc gia</span>
-                  <strong>{detail.orderCode || '—'} · {detail.sellerCountry || 'Việt Nam'}</strong>
-                </div>
+                {(detail.orderCode || detail.sellerCountry) && <div>
+                  <span>{detail.orderCode && detail.sellerCountry ? 'Mã đơn hàng / Quốc gia' : detail.orderCode ? 'Mã đơn hàng' : 'Quốc gia'}</span>
+                  <strong>{[detail.orderCode, detail.sellerCountry].filter(Boolean).join(' · ')}</strong>
+                </div>}
                 <div>
                   <span>Tiền tệ & Tỷ giá</span>
                   <strong>{detail.currency}{detail.currency !== 'VND' ? ` (1 ${detail.currency} = ${detail.exchangeRate.toLocaleString('vi-VN')} đ)` : ''}</strong>
@@ -893,39 +1287,40 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                   <span>Dự kiến / Admin duyệt</span>
                   <strong>{formatMoney(detail.estimatedTotalVnd)} / {formatMoney(detail.approvedTotalVnd)}</strong>
                 </div>
-                <div>
-                  <span>Đã trả / Thực chi ròng</span>
-                  <strong>{formatMoney(detail.actualPaidVnd)} / {formatMoney(detail.netPaidVnd)}</strong>
-                </div>
+                <div><span>Phương thức thanh toán</span><strong>{detail.paymentTerms === 'PayAfterInspection' ? 'Sau khi kiểm tra hàng' : 'Thanh toán trước'}</strong></div>
+                {detail.totalFundTransferredVnd > 0 && <div><span>{'Admin đã bàn giao cho thủ thư'}</span><strong>{formatMoney(detail.totalFundTransferredVnd)}</strong></div>}
+                <div><span>Đã trả / Thực chi ròng</span><strong>{formatMoney(detail.actualPaidVnd)} / {formatMoney(detail.netPaidVnd)}</strong></div>
               </>
             )}
           </div>
+
+          {mode === 'admin' && detail.type === 'Purchase' && (
+            <div className="acq-admin-action-grid">
+              {detail.paymentTerms === 'Prepay' && ['Approved', 'InTransit', 'Receiving', 'WaitingSupplement'].includes(detail.status) && detail.totalFundTransferredVnd < detail.approvedTotalVnd && (
+                <section className="acq-admin-action-card acq-admin-action-card--handover">
+                  <div><strong>Bàn giao tiền cho thủ thư</strong><span>Mời thủ thư đến nhận hoặc ghi nhận khoản tiền đã bàn giao.</span></div>
+                  <div className="acq-admin-action-card__buttons">
+                    <button type="button" className="acq-btn acq-btn-warn" disabled={saving} onClick={() => void handleRequestPaymentMeeting()}><Bell size={15} /> {'Mời đến nhận tiền'}</button>
+                    <button type="button" className="acq-btn acq-btn-green" onClick={() => { setPayType('FundHandover'); setPayMethod('Cash'); setPayAmountVnd(Math.max(0, detail.approvedTotalVnd - detail.totalFundTransferredVnd)); setPayProofUrl(''); setPayOpen(true); }}><Wallet size={15} /> {'Ghi nhận bàn giao'}</button>
+                  </div>
+                </section>
+              )}
+              {['Approved', 'InTransit', 'Receiving', 'WaitingSupplement', 'Completed', 'PartiallyCompleted', 'Cancelled'].includes(detail.status) && (
+                <section className="acq-admin-action-card acq-admin-action-card--settlement">
+                  <div><strong>Theo dõi thanh toán nhà cung cấp</strong><span>Xem số tiền thủ thư đã thanh toán, người ghi nhận, thời gian và chứng từ.</span></div>
+                  <div className="acq-admin-action-card__buttons">
+                    <button type="button" className="acq-btn acq-btn-blue" onClick={() => setSupplierPaymentsOpen(true)}><CreditCard size={15} /> Xem giao dịch & chứng từ ({detail.payments.filter((payment) => payment.paymentType === 'Payment').length})</button>
+                    {detail.refundRequiredVnd > detail.refundReceivedVnd && <button type="button" className="acq-btn acq-btn-danger-soft" onClick={() => { setPayType('Refund'); setPayMethod('BankTransfer'); setPayAmountVnd(Math.max(0, detail.refundRequiredVnd - detail.refundReceivedVnd)); setPayProofUrl(''); setPayOpen(true); }}>{'Ghi nhận hoàn tiền'}</button>}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
 
           {(detail.productUrl || detail.quoteUrl) && (
             <div style={{ display: 'flex', gap: 16, marginTop: 10, fontSize: 13 }}>
               {detail.productUrl && <a href={detail.productUrl} target="_blank" rel="noreferrer">Mở đường dẫn sản phẩm / đơn hàng ↗</a>}
               {detail.quoteUrl && <a href={detail.quoteUrl} target="_blank" rel="noreferrer">Xem báo giá / chứng từ đính kèm ↗</a>}
-            </div>
-          )}
-
-          {mode === 'admin' && detail.status === 'PendingApproval' && (
-            <div className="acq-item-card" style={{ marginTop: 16, background: '#fff7ed', borderColor: '#fed7aa' }}>
-              <strong style={{ fontSize: 14, color: '#9a3412' }}>Khu vực Admin xét duyệt (có thể điều chỉnh số lượng duyệt từng cuốn bên dưới)</strong>
-              <label className="acq-field">
-                <span>Ghi chú phê duyệt / Lý do từ chối hoặc yêu cầu chỉnh sửa</span>
-                <textarea rows={2} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} placeholder="Nhập nhận xét hoặc lý do (bắt buộc nếu Từ chối / Yêu cầu chỉnh sửa)..." />
-              </label>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button type="button" className="acq-btn acq-btn-green" disabled={saving} onClick={() => void handleReview('Approve')}>
-                  <CheckCircle2 size={15} /> Phê duyệt phiếu
-                </button>
-                <button type="button" className="acq-btn acq-btn-warn" disabled={saving} onClick={() => void handleReview('RequestRevision')}>
-                  Yêu cầu chỉnh sửa
-                </button>
-                <button type="button" className="acq-btn acq-btn-danger" disabled={saving} onClick={() => void handleReview('Reject')}>
-                  Từ chối phiếu
-                </button>
-              </div>
             </div>
           )}
 
@@ -938,11 +1333,11 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
             </button>
             {detail.type === 'Purchase' && (
               <button type="button" className={`acq-tab ${detailTab === 'payments' ? 'is-active' : ''}`} onClick={() => setDetailTab('payments')}>
-                Thanh toán & Hoàn tiền ({detail.payments.length})
+                Thanh toán & Hoàn tiền ({detail.payments.length + detail.fundHandovers.length})
               </button>
             )}
             <button type="button" className={`acq-tab ${detailTab === 'history' ? 'is-active' : ''}`} onClick={() => setDetailTab('history')}>
-              Lịch sử thao tác ({detail.histories.length})
+              Lịch sử xử lý ({detail.histories.length})
             </button>
           </div>
 
@@ -1031,49 +1426,127 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               ))}
             </div>
           ) : detailTab === 'payments' ? (
-            <div className="acq-table-wrap" style={{ marginTop: 12 }}>
-              {detail.payments.length === 0 ? (
-                <p className="acq-empty">Chưa có giao dịch thanh toán hoặc hoàn tiền nào được ghi nhận.</p>
-              ) : (
-                <table className="acq-table">
-                  <thead>
-                    <tr><th>Loại</th><th>Số tiền (VNĐ)</th><th>Hình thức</th><th>Mã tham chiếu</th><th>Ngày giao dịch</th><th>Người ghi nhận</th><th>Chứng từ</th></tr>
-                  </thead>
-                  <tbody>
-                    {detail.payments.map((p) => (
-                      <tr key={p.id}>
-                        <td>
-                          <span className={`acq-badge ${p.paymentType === 'Refund' ? 'acq-pay--refunded' : 'acq-pay--paid'}`}>
-                            {p.paymentType === 'Refund' ? 'Hoàn tiền' : 'Thanh toán'}
-                          </span>
-                        </td>
-                        <td><strong>{p.paymentType === 'Refund' ? `-${formatMoney(p.amountVnd)}` : formatMoney(p.amountVnd)}</strong></td>
-                        <td>{p.paymentMethod}</td>
-                        <td>{p.referenceCode || '—'}</td>
-                        <td>{formatDateTime(p.transactionDate)}</td>
-                        <td>{p.recordedByName}</td>
-                        <td>{p.proofUrl ? <a href={p.proofUrl} target="_blank" rel="noreferrer">Xem chứng từ ↗</a> : '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 12 }}>
+              {detail.fundHandovers.length > 0 && (
+                <section>
+                  <h3>{'Ti\u1ec1n Admin b\u00e0n giao cho th\u1ee7 th\u01b0'}</h3>
+                  <div className="acq-table-wrap">
+                    <table className="acq-table">
+                      <thead><tr><th>{'S\u1ed1 ti\u1ec1n (VND)'}</th><th>{'H\u00ecnh th\u1ee9c'}</th><th>{'Th\u1ee7 th\u01b0 nh\u1eadn'}</th><th>{'Admin b\u00e0n giao'}</th><th>{'M\u00e3 giao d\u1ecbch'}</th><th>{'Th\u1eddi gian b\u00e0n giao'}</th><th>{'Ghi ch\u00fa'}</th><th>{'Bi\u00ean lai'}</th></tr></thead>
+                      <tbody>{detail.fundHandovers.map((handover) => (
+                        <tr key={handover.id}>
+                          <td><strong>{formatMoney(handover.amountVnd)}</strong></td>
+                          <td>{handover.paymentMethod === 'Cash' ? '\u0054i\u1ec1n m\u1eb7t' : '\u0043huy\u1ec3n kho\u1ea3n ng\u00e2n h\u00e0ng'}</td>
+                          <td>{handover.librarianName}</td>
+                          <td>{handover.adminName}</td>
+                          <td>{handover.referenceCode || '\u2014'}</td>
+                          <td><time dateTime={handover.handedOverAt}>{formatPreciseDateTime(handover.handedOverAt)}</time></td>
+                          <td>{handover.notes || '\u2014'}</td>
+                          <td>{handover.proofUrl ? <a href={handover.proofUrl} target="_blank" rel="noreferrer">{'Xem \u1ea3nh bi\u00ean lai \u2197'}</a> : '\u2014'}</td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                </section>
               )}
+              <section>
+                <h3>{'Thanh to\u00e1n nh\u00e0 cung c\u1ea5p v\u00e0 ho\u00e0n ti\u1ec1n'}</h3>
+                <div className="acq-table-wrap">
+                  {detail.payments.length === 0 ? (
+                    <p className="acq-empty">{detail.fundHandovers.length > 0 ? 'Ch\u01b0a c\u00f3 giao d\u1ecbch thanh to\u00e1n nh\u00e0 cung c\u1ea5p ho\u1eb7c ho\u00e0n ti\u1ec1n.' : 'Ch\u01b0a c\u00f3 giao d\u1ecbch t\u00e0i ch\u00ednh n\u00e0o \u0111\u01b0\u1ee3c ghi nh\u1eadn.'}</p>
+                  ) : (
+                    <table className="acq-table">
+                      <thead>
+                        <tr><th>{'Lo\u1ea1i'}</th><th>{'S\u1ed1 ti\u1ec1n (VND)'}</th><th>{'H\u00ecnh th\u1ee9c'}</th><th>{'M\u00e3 tham chi\u1ebfu'}</th><th>{'Ng\u00e0y giao d\u1ecbch'}</th><th>{'Ng\u01b0\u1eddi ghi nh\u1eadn'}</th><th>{'Ch\u1ee9ng t\u1eeb'}</th></tr>
+                      </thead>
+                      <tbody>
+                        {detail.payments.map((p) => (
+                          <tr key={p.id}>
+                            <td><span className={`acq-badge ${p.paymentType === 'Refund' ? 'acq-pay--refunded' : 'acq-pay--paid'}`}>{p.paymentType === 'Refund' ? '\u0048o\u00e0n ti\u1ec1n NCC' : 'Thanh to\u00e1n NCC'}</span></td>
+                            <td><strong>{p.paymentType === 'Refund' ? `-${formatMoney(p.amountVnd)}` : formatMoney(p.amountVnd)}</strong></td>
+                            <td>{p.paymentMethod === 'Cash' ? '\u0054i\u1ec1n m\u1eb7t' : p.paymentMethod === 'BankTransfer' ? '\u0043huy\u1ec3n kho\u1ea3n' : p.paymentMethod}</td>
+                            <td>{p.referenceCode || '\u2014'}</td>
+                            <td>{formatDateTime(p.transactionDate)}</td>
+                            <td>{p.recordedByName}</td>
+                            <td>{p.proofUrl ? <a href={p.proofUrl} target="_blank" rel="noreferrer">{'Xem ch\u1ee9ng t\u1eeb \u2197'}</a> : '\u2014'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </section>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
-              {detail.histories.map((h) => (
-                <div key={h.id} style={{ padding: '10px 12px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: 13 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                    <strong>{h.action}</strong>
-                    <span style={{ color: '#64748b', fontSize: 12 }}>{h.actorName} · {formatDateTime(h.createdAt)}</span>
+            <div className="acq-process-history acq-process-history--tab">
+              <strong>Lịch sử xử lý phiếu</strong>
+              {detail.histories.length === 0 ? <span>Chưa có hoạt động.</span> : [...detail.histories].reverse().map((entry) => <article key={entry.id}><i /><div><b>{entry.action}</b><span>{entry.actorName} · {formatDateTime(entry.createdAt)}</span>{entry.note && <p>{entry.note}</p>}</div></article>)}
+            </div>
+          )}
+
+          {mode === 'admin' && detail.status === 'PendingApproval' && <div className="acq-review-panel">
+            <div><strong>Phê duyệt đề xuất</strong><span>Điều chỉnh số lượng ở cột “Được duyệt” phía trên trước khi quyết định.</span></div>
+            <label className="acq-field acq-review-payment-field"><span>Phương thức thanh toán</span><select value={reviewPaymentTerms} onChange={(event) => setReviewPaymentTerms(event.target.value as 'Prepay' | 'PayAfterInspection')}><option value="Prepay">Thanh toán đầy đủ trước khi giao hàng</option><option value="PayAfterInspection">Thanh toán sau khi thủ thư kiểm tra hàng</option></select></label>
+            <label className="acq-field"><span>Ghi chú phê duyệt / lý do yêu cầu chỉnh sửa hoặc từ chối</span><textarea rows={2} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Ghi chú cho thủ thư..." /></label>
+            <div className="acq-review-actions">
+              <button type="button" className="acq-btn acq-btn-green" disabled={saving} onClick={() => void handleReview('Approve')}><CheckCircle2 size={15} /> Phê duyệt phiếu</button>
+              <button type="button" className="acq-btn acq-btn-warn" disabled={saving} onClick={() => void handleReview('RequestRevision')}>Yêu cầu chỉnh sửa</button>
+              <button type="button" className="acq-btn acq-btn-danger" disabled={saving} onClick={() => void handleReview('Reject')}>Từ chối phiếu</button>
+            </div>
+          </div>}
+
+          {proposalViewOpen && <div className="acq-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProposalViewOpen(false); }}>
+            <div className="acq-modal acq-proposal-modal" role="dialog" aria-modal="true" aria-labelledby="acq-proposal-title">
+              <header className="acq-modal-head"><div><h2 id="acq-proposal-title">Đơn đề xuất · {detail.code}</h2><p>Thông tin do thủ thư gửi lên · Chế độ chỉ xem</p></div><button type="button" className="acq-btn acq-btn-secondary" onClick={() => setProposalViewOpen(false)}><X size={16} /></button></header>
+              <div className="acq-proposal-content">
+                <section><h3>Thông tin chung</h3><dl><div><dt>Tiêu đề</dt><dd>{detail.title}</dd></div><div><dt>Người tạo</dt><dd>{detail.createdByName}</dd></div><div><dt>Ngày tạo</dt><dd>{formatDateTime(detail.createdAt)}</dd></div><div><dt>Mức ưu tiên</dt><dd>{detail.priority}</dd></div></dl></section>
+                <section><h3>Nguồn sách & nhà cung cấp</h3><dl><div><dt>Loại / nguồn</dt><dd>{detail.type === 'Donation' ? 'Sách tặng / biếu' : `Mua sách · ${detail.source === 'Foreign' ? 'Nước ngoài' : 'Trong nước'}`}</dd></div><div><dt>Nhà cung cấp</dt><dd>{detail.supplierName || '—'}</dd></div><div><dt>Website / nền tảng</dt><dd>{detail.websiteName || '—'}</dd></div><div><dt>Hình thức mua</dt><dd>{CHANNEL_LABELS[detail.channel] || detail.channel}</dd></div><div><dt>Quốc gia</dt><dd>{detail.sellerCountry || '—'}</dd></div><div><dt>Mã đơn hàng</dt><dd>{detail.orderCode || '—'}</dd></div></dl>{detail.productUrl && <a href={detail.productUrl} target="_blank" rel="noreferrer">Mở đường dẫn sản phẩm / đơn hàng ↗</a>}</section>
+                <section><h3>Chi phí & lý do</h3><dl><div><dt>Tiền tệ / tỷ giá</dt><dd>{detail.currency} · {detail.exchangeRate.toLocaleString('vi-VN')}</dd></div><div><dt>Vận chuyển / thuế</dt><dd>{detail.shippingFee.toLocaleString('vi-VN')} / {detail.taxFee.toLocaleString('vi-VN')} {detail.currency}</dd></div><div><dt>Tổng dự kiến</dt><dd>{formatMoney(detail.estimatedTotalVnd)}</dd></div><div><dt>Lý do đề xuất</dt><dd>{detail.reason || '—'}</dd></div></dl>{detail.quoteUrl && <a href={detail.quoteUrl} target="_blank" rel="noreferrer">Xem báo giá đính kèm ↗</a>}</section>
+                <section><h3>Danh sách đầu sách</h3><div className="acq-table-wrap"><table className="acq-table"><thead><tr><th>Ảnh bìa</th><th>Đầu sách</th><th>Danh mục</th><th>Thông tin xuất bản</th><th>Mô tả</th><th>Đề xuất</th><th>Đơn giá</th></tr></thead><tbody>{detail.items.map((item) => <tr key={item.id}><td>{item.coverImageUrl ? <a href={item.coverImageUrl} target="_blank" rel="noreferrer"><img src={item.coverImageUrl} alt={`Ảnh bìa ${item.bookTitle}`} style={{ width: 46, height: 62, objectFit: 'cover', borderRadius: 5 }} /></a> : '—'}</td><td><strong>{item.bookTitle}</strong><small style={{ display: 'block' }}>{[item.author, item.isbn].filter(Boolean).join(' · ')}</small></td><td>{item.categoryName || '—'}</td><td>{[item.publisher, item.edition, item.publishYear, item.language].filter(Boolean).join(' · ') || '—'}</td><td>{item.description || '—'}</td><td>{item.proposedQuantity}</td><td>{formatMoney(item.unitPriceVnd)}</td></tr>)}</tbody></table></div></section>
+              </div>
+              <footer className="acq-modal-footer"><button type="button" className="acq-btn acq-btn-secondary" onClick={() => setProposalViewOpen(false)}>Đóng</button></footer>
+            </div>
+          </div>}
+
+      {supplierPaymentsOpen && detail && <div className="acq-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSupplierPaymentsOpen(false); }}>
+        <section className="acq-modal acq-supplier-proof-modal" role="dialog" aria-modal="true" aria-labelledby="acq-supplier-proof-title">
+          <header className="acq-modal-head">
+            <div>
+              <h2 id="acq-supplier-proof-title">Giao dịch thanh toán nhà cung cấp</h2>
+              <p>Phiếu {detail.code} · Thông tin và chứng từ do thủ thư ghi nhận</p>
+            </div>
+            <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setSupplierPaymentsOpen(false)} aria-label="Đóng"><X size={16} /></button>
+          </header>
+          {detail.payments.filter((payment) => payment.paymentType === 'Payment').length === 0 ? (
+            <div className="acq-empty">Chưa có giao dịch thanh toán nhà cung cấp.</div>
+          ) : (
+            <div className="acq-supplier-proof-list">
+              {detail.payments.filter((payment) => payment.paymentType === 'Payment').map((payment, index) => (
+                <article className="acq-supplier-proof-card" key={payment.id}>
+                  <div className="acq-supplier-proof-heading">
+                    <div><span>Giao dịch {index + 1}</span><strong>{formatMoney(payment.amountVnd)}</strong></div>
+                    <span className="acq-badge acq-pay--paid">Đã ghi nhận</span>
                   </div>
-                  {h.note && <p style={{ margin: '4px 0 0', color: '#334155' }}>{h.note}</p>}
-                </div>
+                  <dl className="acq-supplier-proof-details">
+                    <div><dt>Hình thức</dt><dd>{payment.paymentMethod === 'Cash' ? 'Tiền mặt' : payment.paymentMethod === 'BankTransfer' ? 'Chuyển khoản ngân hàng' : payment.paymentMethod}</dd></div>
+                    <div><dt>Mã giao dịch / hóa đơn</dt><dd>{payment.referenceCode || 'Không cung cấp'}</dd></div>
+                    <div><dt>Thời gian giao dịch</dt><dd><time dateTime={payment.transactionDate}>{formatPreciseDateTime(payment.transactionDate)}</time></dd></div>
+                    <div><dt>Người ghi nhận</dt><dd>{payment.recordedByName || 'Thủ thư'}</dd></div>
+                    <div className="acq-supplier-proof-notes"><dt>Ghi chú</dt><dd>{payment.notes || 'Không có ghi chú'}</dd></div>
+                  </dl>
+                  <div className="acq-supplier-proof-attachment">
+                    <strong>Ảnh biên lai / chứng từ thanh toán</strong>
+                    {payment.proofUrl ? <a href={payment.proofUrl} target="_blank" rel="noreferrer" title="Mở ảnh biên lai kích thước đầy đủ"><img src={payment.proofUrl} alt={`Chứng từ thanh toán giao dịch ${index + 1}`} /><span>Mở ảnh kích thước đầy đủ ↗</span></a> : <p>Giao dịch này chưa có ảnh chứng từ đính kèm.</p>}
+                  </div>
+                </article>
               ))}
             </div>
           )}
+          <footer className="acq-modal-footer"><button type="button" className="acq-btn acq-btn-secondary" onClick={() => setSupplierPaymentsOpen(false)}>Đóng</button></footer>
         </section>
-      ) : (
+      </div>}
+        </section>
+      ) : !selectedId ? (
         <section className="acq-panel">
           <div className="acq-toolbar">
             <label className="acq-search">
@@ -1102,32 +1575,32 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
 
           {loading ? (
             <p className="acq-empty">Đang tải danh sách yêu cầu nhập sách...</p>
-          ) : items.length === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <p className="acq-empty">Chưa có phiếu nhập sách nào phù hợp với bộ lọc hiện tại.</p>
           ) : (
-            <div className="acq-table-wrap">
-              <table className="acq-table">
+            <div className={`acq-table-wrap${mode === 'admin' ? ' acq-table-wrap--admin' : ''}`}>
+              <table className="acq-table acq-acquisition-table">
                 <thead>
                   <tr>
                     <th>Mã phiếu</th>
                     <th>Tiêu đề & NCC / Nguồn</th>
-                    <th>Số lượng (Đề xuất / Duyệt / Nhận)</th>
-                    <th>Chi phí (Duyệt / Thực chi)</th>
+                    <th>Số lượng<span className="acq-th-hint">Đề xuất / Duyệt / Nhận</span></th>
+                    <th>Chi phí<span className="acq-th-hint">Được duyệt / Thực chi</span></th>
                     <th>Trạng thái phiếu</th>
                     <th>Thanh toán</th>
                     <th>Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((row) => (
+                  {pagedItems.map((row) => (
                     <tr key={row.id}>
                       <td>
-                        <strong>{row.code}</strong>
-                        <div style={{ fontSize: 11.5, color: '#64748b' }}>{formatDateTime(row.createdAt)}</div>
+                        <div className="acq-request-code">{row.code}</div>
+                        <div className="acq-row-secondary">{formatDateTime(row.createdAt)}</div>
                       </td>
                       <td>
-                        <strong>{row.title}</strong>
-                        <div style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <div className="acq-request-title">{row.title}</div>
+                        <div className="acq-row-secondary acq-row-source">
                           {row.type === 'Donation' ? (
                             <><Gift size={13} /> Tặng từ: {row.donorName}</>
                           ) : (
@@ -1136,12 +1609,12 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                         </div>
                       </td>
                       <td>
-                        <strong>{row.totalProposedQuantity}</strong> / <strong>{row.totalApprovedQuantity}</strong> / <strong style={{ color: '#15803d' }}>{row.totalReceivedQuantity}</strong>
-                        {row.totalCancelledQuantity > 0 && <div style={{ fontSize: 11.5, color: '#b91c1c' }}>Thiếu/Hủy: {row.totalCancelledQuantity}</div>}
+                        <div className="acq-quantity-track"><strong>{row.totalProposedQuantity}</strong><span>/</span><strong>{row.totalApprovedQuantity}</strong><span>/</span><strong className="is-received">{row.totalReceivedQuantity}</strong></div>
+                        {row.totalCancelledQuantity > 0 && <div className="acq-row-warning">Thiếu/Hủy: {row.totalCancelledQuantity}</div>}
                       </td>
                       <td>
-                        <div>{row.type === 'Donation' ? '0 đ' : formatMoney(row.approvedTotalVnd || row.estimatedTotalVnd)}</div>
-                        <div style={{ fontSize: 11.5, color: '#64748b' }}>Thực chi: {formatMoney(row.netPaidVnd)}</div>
+                        <div className="acq-cost-primary">{row.type === 'Donation' ? '0 đ' : formatMoney(row.approvedTotalVnd || row.estimatedTotalVnd)}</div>
+                        <div className="acq-row-secondary">Thực chi {formatMoney(row.netPaidVnd)}</div>
                       </td>
                       <td><span className={`acq-badge acq-badge--${row.status.toLowerCase()}`}>{STATUS_LABELS[row.status] ?? row.status}</span></td>
                       <td>
@@ -1150,7 +1623,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                           : <span className={`acq-badge acq-pay--${row.paymentStatus.toLowerCase()}`}>{PAYMENT_LABELS[row.paymentStatus] ?? row.paymentStatus}</span>}
                       </td>
                       <td>
-                        <button type="button" className="acq-btn acq-btn-secondary" onClick={() => selectRow(row.id)}>
+                        <button type="button" className="acq-btn acq-btn-secondary acq-row-detail-button" onClick={() => selectRow(row.id)}>
                           Xem chi tiết
                         </button>
                       </td>
@@ -1158,15 +1631,29 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                   ))}
                 </tbody>
               </table>
+              {items.length > ACQUISITION_PAGE_SIZE && (
+                <div className="acq-pagination">
+                  <span>Hiển thị {(page - 1) * ACQUISITION_PAGE_SIZE + 1}–{Math.min(page * ACQUISITION_PAGE_SIZE, items.length)} / {items.length} phiếu</span>
+                  <div>
+                    <button type="button" aria-label="Trang trước" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft size={16} /></button>
+                    <strong>Trang {page} / {totalPages}</strong>
+                    <button type="button" aria-label="Trang sau" disabled={page >= totalPages} onClick={() => setPage((current) => current + 1)}><ChevronRight size={16} /></button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
+        </section>
+      ) : (
+        <section className="acq-panel acq-detail-loading" aria-live="polite">
+          {detailLoading ? 'Đang tải thông tin phiếu nhập…' : 'Không tải được thông tin phiếu nhập.'}
         </section>
       )}
 
       {/* Modal: Create / Edit Acquisition Request */}
       {formOpen && (
         <div className="acq-modal-backdrop" role="presentation">
-          <div className="acq-modal" role="dialog" aria-modal="true">
+          <div className="acq-modal acq-modal--acquisition" role="dialog" aria-modal="true">
             <div className="acq-modal-head">
               <div>
                 <h2>{editingId ? 'Chỉnh sửa phiếu đề xuất nhập sách' : formType === 'Donation' ? 'Nhập sách Tặng / Biếu vào kho' : 'Tạo phiếu đề xuất mua sách'}</h2>
@@ -1179,19 +1666,13 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormOpen(false)}><X size={16} /></button>
             </div>
 
+            <div className="acq-modal-scroll">
             <div className="acq-form-section">
               <div className="acq-form-section-title">1. Thông tin chung</div>
               <div className="acq-form-grid acq-form-grid--title">
                 <label className="acq-field">
                   <span>Tiêu đề đợt nhập *</span>
                   <input value={formTitle} onChange={(e) => setFormTitle(e.target.value)} placeholder="VD: Bổ sung giáo trình CNTT HK1 2026" />
-                </label>
-                <label className="acq-field">
-                  <span>Loại nhập sách</span>
-                  <select value={formType} disabled={Boolean(editingId)} onChange={(e) => setFormType(e.target.value as 'Purchase' | 'Donation')}>
-                    <option value="Purchase">Mua sách (cần Admin duyệt)</option>
-                    <option value="Donation">Sách được tặng / biếu</option>
-                  </select>
                 </label>
                 <label className="acq-field">
                   <span>Mức độ ưu tiên</span>
@@ -1232,7 +1713,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                     </label>
                     <label className="acq-field">
                       <span>Hình thức mua hàng</span>
-                      <select value={formChannel} onChange={(e) => setFormChannel(e.target.value as typeof formChannel)}>
+                      <select value={formChannel} disabled={Boolean(suppliers.find((supplier) => supplier.name === formSupplierName))} onChange={(e) => setFormChannel(e.target.value as typeof formChannel)}>
                         <option value="DirectSupplier">Nhà cung cấp trực tiếp</option>
                         <option value="EcommerceWebsite">Website TMĐT (Amazon, AbeBooks...)</option>
                         <option value="PublisherWebsite">Website nhà sách / NXB (Blackwell's...)</option>
@@ -1241,34 +1722,43 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                     </label>
                     <label className="acq-field">
                       <span>Nhà cung cấp / Nhà bán hàng *</span>
-                      <input value={formSupplierName} onChange={(e) => setFormSupplierName(e.target.value)} placeholder="VD: Fahasa / Amazon / Blackwell's" />
+                      <select value={suppliers.find((supplier) => supplier.name === formSupplierName)?.id || ''} onChange={(e) => chooseSupplier(e.target.value)} required>
+                        <option value="">Chọn nhà cung cấp / nhà bán hàng</option>
+                        {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+                      </select>
+                      {suppliers.length === 0 && <small>Chưa có nhà cung cấp. Hãy thêm tại trang Quản lý nhà cung cấp.</small>}
                     </label>
                     <label className="acq-field">
-                      <span>Quốc gia người bán</span>
-                      <input value={formSellerCountry} onChange={(e) => setFormSellerCountry(e.target.value)} placeholder="VD: Việt Nam / Mỹ / Anh" />
+                      <span>Quốc gia / vùng lãnh thổ</span>
+                      <select value={formSellerCountry} disabled={Boolean(suppliers.find((supplier) => supplier.name === formSupplierName))} onChange={(e) => setFormSellerCountry(e.target.value)}>
+                        {['Việt Nam', 'Hoa Kỳ', 'Vương quốc Anh', 'Nhật Bản', 'Trung Quốc', 'Đức', 'Pháp', 'Khác'].map((country) => <option key={country}>{country}</option>)}
+                      </select>
                     </label>
                   </div>
 
-                  {(formSource === 'Foreign' || formChannel === 'EcommerceWebsite' || formChannel === 'PublisherWebsite') && (
+                  {(formSource === 'Foreign' || formChannel === 'EcommerceWebsite' || formChannel === 'PublisherWebsite' || Boolean(formWebsiteName)) && (
                     <div className="acq-form-grid">
                       <label className="acq-field">
-                        <span>Tên Website / Nền tảng</span>
-                        <input value={formWebsiteName} onChange={(e) => setFormWebsiteName(e.target.value)} placeholder="VD: Amazon.com / Blackwells.co.uk" />
+                        <span>Website / nền tảng</span>
+                      <input value={formWebsiteName} readOnly={Boolean(suppliers.find((supplier) => supplier.name === formSupplierName))} onChange={(e) => setFormWebsiteName(e.target.value)} placeholder="Tự điền theo nhà cung cấp" />
                       </label>
                       <label className="acq-field">
                         <span>Mã đơn hàng (nếu có)</span>
                         <input value={formOrderCode} onChange={(e) => setFormOrderCode(e.target.value)} placeholder="VD: AMZ-2026-9912" />
                       </label>
                       <label className="acq-field acq-col-span-2">
-                        <span>Đường dẫn sản phẩm / đơn hàng</span>
+                        <span>Đường dẫn sản phẩm / đơn hàng (nếu có)</span>
+                      <div className="acq-url-input-wrap">
                         <input value={formProductUrl} onChange={(e) => setFormProductUrl(e.target.value)} placeholder="https://..." />
+                        {formProductUrl && <a href={/^https?:\/\//i.test(formProductUrl) ? formProductUrl : `https://${formProductUrl}`} target="_blank" rel="noreferrer" aria-label="Mở đường dẫn sản phẩm">Mở ↗</a>}
+                      </div>
                       </label>
                     </div>
                   )}
                 </div>
 
                 <div className="acq-form-section">
-                  <div className="acq-form-section-title">3. Chi phí dự kiến &amp; Báo giá</div>
+                      <div className="acq-form-section-title">4. Chi phí dự kiến &amp; Báo giá</div>
                   <div className={`acq-form-grid ${formCurrency !== 'VND' ? 'acq-form-grid--4' : 'acq-form-grid--3'}`}>
                     <label className="acq-field">
                       <span>Loại tiền thanh toán</span>
@@ -1282,16 +1772,16 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                     {formCurrency !== 'VND' && (
                       <label className="acq-field">
                         <span>Tỷ giá sang VNĐ</span>
-                        <input type="number" min={1} value={formExchangeRate} onChange={(e) => setFormExchangeRate(Number(e.target.value))} />
+                          <input type="number" min={1} value={formExchangeRate} onChange={(e) => setFormExchangeRate(Number(e.target.value))} />
                       </label>
                     )}
                     <label className="acq-field">
                       <span>Phí vận chuyển ({formCurrency})</span>
-                      <input type="number" min={0} value={formShippingFee} onChange={(e) => setFormShippingFee(Number(e.target.value))} />
+                          <input inputMode="numeric" value={formatEditableMoney(formShippingFee)} onChange={(e) => setFormShippingFee(parseEditableMoney(e.target.value))} />
                     </label>
                     <label className="acq-field">
                       <span>Thuế / phí nhập khẩu ({formCurrency})</span>
-                      <input type="number" min={0} value={formTaxFee} onChange={(e) => setFormTaxFee(Number(e.target.value))} />
+                      <input inputMode="numeric" value={formatEditableMoney(formTaxFee)} onChange={(e) => setFormTaxFee(parseEditableMoney(e.target.value))} />
                     </label>
                   </div>
 
@@ -1308,9 +1798,10 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                           <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUploadFile(f, setFormQuoteUrl); }} />
                         </label>
                         {formQuoteUrl && (
-                          <a href={formQuoteUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12, whiteSpace: 'nowrap', fontWeight: 600 }}>
-                            Xem ↗
-                          </a>
+                          <span className="acq-quote-file-actions">
+                            <a href={formQuoteUrl} target="_blank" rel="noreferrer">Mở tệp ↗</a>
+                            <button type="button" onClick={() => setFormQuoteUrl('')}>Xóa tệp</button>
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1321,66 +1812,89 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
 
             <div className="acq-form-section">
               <div className="acq-form-section-title">
-                <span>{formType === 'Donation' ? '3' : '4'}. Danh sách đầu sách ({formItems.length})</span>
-                <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormItems((prev) => [...prev, emptyDraftItem()])}>
-                  <Plus size={14} /> Thêm đầu sách
+                <span>3. Danh sách đầu sách ({formItems.length})</span>
+                <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormItems((previous) => [...previous, emptyDraftItem()])}>
+                  <Plus size={14} /> Thêm đầu sách vào phiếu
                 </button>
               </div>
 
               {formItems.map((it, idx) => {
-                const lineTotalVnd = Math.round((Number(it.proposedQuantity) || 0) * (Number(it.unitPrice) || 0) * (formCurrency === 'VND' ? 1 : (Number(formExchangeRate) || 1)));
                 return (
                   <div className="acq-item-card" key={idx}>
                     <div className="acq-item-card-head">
                       <strong style={{ fontSize: 13, color: '#0f172a' }}>Đầu sách #{idx + 1}</strong>
-                      {formItems.length > 1 && (
-                        <button type="button" className="acq-btn acq-btn-danger" onClick={() => setFormItems((prev) => prev.filter((_, i) => i !== idx))}>
-                          <Trash2 size={13} /> Xóa
-                        </button>
-                      )}
+                      {formItems.length > 1 && <button type="button" className="acq-btn acq-btn-danger-soft" onClick={() => setFormItems((previous) => previous.filter((_, rowIndex) => rowIndex !== idx))}><Trash2 size={14} /> Xóa khỏi phiếu</button>}
                     </div>
+
+                    <label className="acq-field" style={{ display: 'block', margin: '10px 0' }}>
+                      <span>Chọn đầu sách có sẵn (nếu có)</span>
+                      <select value={it.bookId} onChange={(event) => chooseBook(idx, event.target.value)}>
+                        <option value="">Tạo hồ sơ đầu sách mới</option>
+                        {books.map((book) => <option key={book.id} value={book.id}>{book.title} · {book.code}{book.isbn ? ` · ${book.isbn}` : ''}</option>)}
+                      </select>
+                    </label>
 
                     <div className="acq-form-grid">
                       <label className="acq-field">
-                        <span>Sách có sẵn trong kho (tùy chọn)</span>
-                        <select
-                          value={it.bookId}
-                          onChange={(e) => {
-                            const chosen = books.find((b) => b.id === e.target.value);
-                            setFormItems((prev) => prev.map((row, i) => i === idx ? {
-                              ...row,
-                              bookId: e.target.value,
-                              bookTitle: chosen ? chosen.title : row.bookTitle,
-                              isbn: chosen?.isbn || row.isbn,
-                            } : row));
-                          }}
-                        >
-                          <option value="">— Tạo đầu sách mới —</option>
-                          {books.map((b) => <option key={b.id} value={b.id}>{b.code} · {b.title}</option>)}
-                        </select>
-                      </label>
-                      <label className="acq-field">
                         <span>Tên sách *</span>
-                        <input value={it.bookTitle} placeholder="Nhập tên sách..." onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, bookTitle: e.target.value } : r))} />
+                        <input value={it.bookTitle} readOnly={Boolean(it.bookId)} placeholder="Nhập tên sách..." onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, bookTitle: e.target.value } : r))} />
                       </label>
                     </div>
 
                     <div className="acq-form-grid acq-form-grid--3">
                       <label className="acq-field">
                         <span>Danh mục</span>
-                        <select value={it.categoryId} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, categoryId: e.target.value } : r))}>
+                        <select disabled={Boolean(it.bookId)} value={it.categoryId} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, categoryId: e.target.value } : r))}>
                           <option value="">Chọn danh mục...</option>
                           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
                       </label>
                       <label className="acq-field">
                         <span>Tác giả</span>
-                        <input value={it.author} placeholder="VD: Robert C. Martin" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, author: e.target.value } : r))} />
+                        <input value={it.author} readOnly={Boolean(it.bookId)} placeholder="VD: Robert C. Martin" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, author: e.target.value } : r))} />
                       </label>
                       <label className="acq-field">
                         <span>ISBN</span>
-                        <input value={it.isbn} placeholder="VD: 978-0134494166" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, isbn: e.target.value } : r))} />
+                        <input value={it.isbn} readOnly={Boolean(it.bookId)} placeholder="VD: 978-0134494166" onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, isbn: e.target.value } : r))} />
                       </label>
+                    </div>
+
+                    <div className="acq-form-grid acq-form-grid--3">
+                      <label className="acq-field">
+                        <span>Năm xuất bản</span>
+                        <input type="number" min={1000} max={new Date().getFullYear() + 1} value={it.publishYear} readOnly={Boolean(it.bookId)} placeholder="VD: 2026" onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, publishYear: event.target.value } : row))} />
+                      </label>
+                      <label className="acq-field">
+                        <span>Nhà xuất bản</span>
+                        <input value={it.publisher} placeholder="Tên nhà xuất bản (nếu có)" onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, publisher: event.target.value } : row))} />
+                      </label>
+                      <label className="acq-field">
+                        <span>Ấn bản</span>
+                        <input value={it.edition} readOnly={Boolean(it.bookId)} placeholder="VD: Tái bản lần 2" onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, edition: event.target.value } : row))} />
+                      </label>
+                      <label className="acq-field">
+                        <span>Ngôn ngữ</span>
+                        <select value={it.language} disabled={Boolean(it.bookId)} onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, language: event.target.value } : row))}>
+                          <option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option><option value="ja">Tiếng Nhật</option><option value="ko">Tiếng Hàn</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <label className="acq-field" style={{ display: 'block', marginTop: 10 }}>
+                      <span>Mô tả sách</span>
+                      <textarea rows={2} readOnly={Boolean(it.bookId)} value={it.description} placeholder="Tóm tắt nội dung sách..." onChange={(event) => setFormItems((previous) => previous.map((row, rowIndex) => rowIndex === idx ? { ...row, description: event.target.value } : row))} />
+                    </label>
+
+                    <div className="acq-field" style={{ display: 'block', marginTop: 10 }}>
+                      <span>Ảnh bìa sách *</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                        {it.coverImageUrl && <a href={it.coverImageUrl} target="_blank" rel="noreferrer" title="Xem ảnh bìa"><img src={it.coverImageUrl} alt={`Ảnh bìa ${it.bookTitle || `đầu sách ${idx + 1}`}`} style={{ width: 72, height: 96, objectFit: 'cover', borderRadius: 8, border: '1px solid #dbe3ef' }} /></a>}
+                        <label className="acq-btn acq-btn-secondary" style={{ cursor: 'pointer' }}>
+                          <Upload size={14} /> {coverUploadingIndex === idx ? 'Đang tải ảnh...' : it.coverImageUrl ? 'Đổi ảnh bìa' : 'Tải ảnh bìa'}
+                          <input type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif" disabled={coverUploadingIndex !== null || saving} onChange={(event) => { const file = event.target.files?.[0]; if (file) void handleUploadBookCover(idx, file); event.currentTarget.value = ''; }} />
+                        </label>
+                        {!it.coverImageUrl && <small>Ảnh bìa bắt buộc · JPG, PNG, WEBP hoặc GIF · tối đa 10 MB.</small>}
+                      </div>
                     </div>
 
                     <div className={`acq-form-grid ${formType === 'Purchase' ? 'acq-form-grid--3' : ''}`}>
@@ -1392,12 +1906,8 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
                         <>
                           <label className="acq-field">
                             <span>Đơn giá dự kiến ({formCurrency})</span>
-                            <input type="number" min={0} value={it.unitPrice} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, unitPrice: Number(e.target.value) } : r))} />
+                          <input inputMode="numeric" value={formatEditableMoney(it.unitPrice)} onChange={(e) => setFormItems((prev) => prev.map((r, i) => i === idx ? { ...r, unitPrice: parseEditableMoney(e.target.value) } : r))} />
                           </label>
-                          <div className="acq-field">
-                            <span>Thành tiền dự kiến (VNĐ)</span>
-                            <div className="acq-field-static">{formatMoney(lineTotalVnd)}</div>
-                          </div>
                         </>
                       )}
                     </div>
@@ -1408,10 +1918,11 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
 
             {formType === 'Purchase' && (
               <div className="acq-total-bar">
-                <span>Tổng chi phí dự kiến (đã gồm phí ship &amp; thuế, quy đổi VNĐ)</span>
+                <span>Tổng dự kiến gồm tiền sách, vận chuyển và thuế (quy đổi VNĐ)</span>
                 <span style={{ fontSize: 17, color: '#ea580c' }}>{formatMoney(estimatedFormTotal)}</span>
               </div>
             )}
+            </div>
 
             <div className="acq-modal-footer">
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFormOpen(false)}>Hủy</button>
@@ -1434,43 +1945,53 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
         </div>
       )}
 
-      {/* Modal: Admin Record Payment / Refund */}
+      {/* Modal: Admin fund handover / supplier payment / refund */}
       {payOpen && detail && (
         <div className="acq-modal-backdrop" role="presentation">
-          <form className="acq-modal" style={{ maxWidth: 560 }} onSubmit={(e) => void handleRecordPayment(e)}>
+          <form className="acq-modal" style={{ maxWidth: 600 }} onSubmit={(event) => void handleRecordPayment(event)}>
             <div className="acq-modal-head">
-              <h2>{payType === 'Payment' ? 'Ghi nhận thanh toán nhập sách' : 'Ghi nhận hoàn tiền từ nhà cung cấp'}</h2>
+              <div>
+                <h2>{payType === 'FundHandover' ? '\u0058\u00e1c nh\u1eadn b\u00e0n giao ti\u1ec1n cho th\u1ee7 th\u01b0' : payType === 'SupplierPayment' ? '\u0047hi nh\u1eadn thanh to\u00e1n nh\u00e0 cung c\u1ea5p' : '\u0047hi nh\u1eadn ho\u00e0n ti\u1ec1n t\u1eeb nh\u00e0 cung c\u1ea5p'}</h2>
+                <p>{payType === 'FundHandover' ? '\u0058\u00e1c nh\u1eadn Admin \u0111\u00e3 giao ti\u1ec1n cho th\u1ee7 th\u01b0. Kho\u1ea3n n\u00e0y l\u00e0 ti\u1ec1n c\u1ea5p cho th\u1ee7 th\u01b0, kh\u00f4ng ph\u1ea3i giao d\u1ecbch thanh to\u00e1n nh\u00e0 cung c\u1ea5p.' : payType === 'SupplierPayment' ? '\u0047hi nh\u1eadn giao d\u1ecbch th\u01b0 vi\u1ec7n thanh to\u00e1n cho nh\u00e0 cung c\u1ea5p.' : '\u0047hi nh\u1eadn kho\u1ea3n ho\u00e0n ti\u1ec1n th\u1ef1c nh\u1eadn t\u1eeb nh\u00e0 cung c\u1ea5p.'}</p>
+              </div>
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setPayOpen(false)}><X size={16} /></button>
             </div>
+            {payType === 'FundHandover' && <div className="acq-banner acq-banner--info"><span>{'Th\u1ee7 th\u01b0 nh\u1eadn ti\u1ec1n: '}<strong>{detail.createdByName}</strong>{' - Phi\u1ebfu '}{detail.code}</span></div>}
             <label className="acq-field">
-              <span>Số tiền (VNĐ) *</span>
-              <input type="number" min={1} required value={payAmountVnd} onChange={(e) => setPayAmountVnd(Number(e.target.value))} />
+              <span>{'S\u1ed1 ti\u1ec1n (VND) *'}</span>
+              <input type="text" inputMode="numeric" required value={formatEditableMoney(payAmountVnd)} onChange={(event) => setPayAmountVnd(parseEditableMoney(event.target.value))} placeholder="VD: 3.725.000" />
             </label>
             <label className="acq-field">
-              <span>Hình thức</span>
-              <input value={payMethod} onChange={(e) => setPayMethod(e.target.value)} />
+              <span>{payType === 'FundHandover' ? '\u0048\u00ecnh th\u1ee9c b\u00e0n giao *' : '\u0048\u00ecnh th\u1ee9c giao d\u1ecbch *'}</span>
+              <select value={payMethod} onChange={(event) => { setPayMethod(event.target.value); if (event.target.value !== 'BankTransfer') setPayProofUrl(''); }}>
+                <option value="Cash">{'Ti\u1ec1n m\u1eb7t'}</option>
+                <option value="BankTransfer">{'Chuy\u1ec3n kho\u1ea3n ng\u00e2n h\u00e0ng'}</option>
+              </select>
             </label>
-            <label className="acq-field">
-              <span>Mã giao dịch / Số hóa đơn</span>
-              <input value={payRef} onChange={(e) => setPayRef(e.target.value)} placeholder="VD: UNC-2026-001" />
-            </label>
-            <label className="acq-field">
-              <span>Đính kèm hóa đơn / chứng từ hoàn tiền</span>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                <label className="acq-btn acq-btn-secondary" style={{ cursor: 'pointer' }}>
-                  <Upload size={14} /> Chọn tệp
-                  <input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleUploadFile(f, setPayProofUrl); }} />
-                </label>
-                {payProofUrl && <a href={payProofUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>Đã đính kèm ↗</a>}
+            {(payType !== 'FundHandover' || payMethod === 'BankTransfer') && <label className="acq-field">
+              <span>{payType === 'FundHandover' ? 'Mã giao dịch chuyển khoản (nếu có)' : 'Mã giao dịch / số hóa đơn (nếu có)'}</span>
+              <input value={payRef} onChange={(event) => setPayRef(event.target.value)} placeholder={payType === 'FundHandover' ? 'Không bắt buộc' : 'VD: UNC-2026-001 (không bắt buộc)'} />
+            </label>}
+            {(payType !== 'FundHandover' || payMethod === 'BankTransfer') && (
+              <div className="acq-field">
+                <span>{payType === 'FundHandover' ? '\u1ea2nh bi\u00ean lai chuy\u1ec3n kho\u1ea3n *' : payType === 'SupplierPayment' ? 'Ảnh biên lai / chứng từ thanh toán nhà cung cấp *' : '\u0048\u00f3a \u0111\u01a1n / ch\u1ee9ng t\u1eeb giao d\u1ecbch'}</span>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <label className="acq-btn acq-btn-secondary" style={{ cursor: 'pointer' }}>
+                    <Upload size={14} /> {payProofUploading ? '\u0110ang t\u1ea3i...' : '\u0054\u1ea3i \u1ea3nh bi\u00ean lai'}
+                    <input type="file" hidden accept={payType === 'Refund' ? 'image/*,application/pdf' : 'image/jpeg,image/png,image/webp'} disabled={payProofUploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) { if (payType !== 'Refund') void handleUploadPaymentReceipt(file); else void handleUploadFile(file, setPayProofUrl); } event.currentTarget.value = ''; }} />
+                  </label>
+                  {payProofUrl && <a href={payProofUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12 }}>{'Xem ch\u1ee9ng t\u1eeb \u0111\u00e3 t\u1ea3i \u2197'}</a>}
+                </div>
+                {payType !== 'Refund' && <small>{payType === 'FundHandover' && payMethod === 'Cash' ? 'Không bắt buộc với tiền mặt. Nếu chuyển khoản phải tải ảnh biên lai. ' : 'Bắt buộc để xác nhận giao dịch; '}Chỉ nhận JPG, PNG hoặc WEBP, tối đa 10MB.</small>}
               </div>
-            </label>
+            )}
             <label className="acq-field">
-              <span>Ghi chú</span>
-              <textarea rows={2} value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+              <span>{payType === 'FundHandover' ? 'Ghi chú bàn giao (nếu có)' : 'Ghi chú giao dịch (nếu có)'}</span>
+              <textarea rows={2} value={payNotes} onChange={(event) => setPayNotes(event.target.value)} placeholder={payType === 'FundHandover' ? 'Thông tin bổ sung về việc bàn giao tiền, nếu có' : 'Thông tin bổ sung về giao dịch, nếu có'} />
             </label>
             <div className="acq-modal-footer">
-              <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setPayOpen(false)}>Đóng</button>
-              <button type="submit" className="acq-btn acq-btn-green" disabled={saving}>Xác nhận lưu</button>
+              <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setPayOpen(false)}>{'H\u1ee7y'}</button>
+              <button type="submit" className="acq-btn acq-btn-green" disabled={saving || payProofUploading || ((payType === 'FundHandover' && payMethod === 'BankTransfer' || payType === 'SupplierPayment') && !payProofUrl)}>{payType === 'FundHandover' ? '\u0058\u00e1c nh\u1eadn \u0111\u00e3 b\u00e0n giao ti\u1ec1n' : '\u0058\u00e1c nh\u1eadn l\u01b0u'}</button>
             </div>
           </form>
         </div>
@@ -1491,7 +2012,7 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
             </div>
             <div className="acq-form-grid">
               <label className="acq-field">
-                <span>Mã phiếu giao hàng</span>
+                <span>Mã phiếu giao hàng (nếu có)</span>
                 <input value={deliveryCode} onChange={(e) => setDeliveryCode(e.target.value)} placeholder="VD: GH-2026-01" />
               </label>
               <label className="acq-field">
@@ -1528,8 +2049,8 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
               </table>
             </div>
             <label className="acq-field">
-              <span>Ghi chú đợt nhận</span>
-              <textarea rows={2} value={receiveNotes} onChange={(e) => setReceiveNotes(e.target.value)} placeholder="Ghi nhận tình trạng gói hàng, thiếu/hư hỏng nếu có..." />
+              <span>Ghi chú đợt nhận (nếu có)</span>
+              <textarea rows={2} value={receiveNotes} onChange={(e) => setReceiveNotes(e.target.value)} placeholder="Ghi chú thêm về đợt nhận (nếu có)..." />
             </label>
             <div className="acq-modal-footer">
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setReceiveOpen(false)}>Hủy</button>
@@ -1542,21 +2063,21 @@ const BookAcquisitionPage: React.FC<Props> = ({ mode }) => {
       {/* Modal: Finish Receiving (Shortage / Partial Completion) */}
       {finishOpen && detail && (
         <div className="acq-modal-backdrop" role="presentation">
-          <form className="acq-modal" style={{ maxWidth: 520 }} onSubmit={(e) => void handleFinishReceiving(e)}>
+          <form className="acq-modal" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); void handleDeliveryDecision('WaitingSupplement', finishReason); }}>
             <div className="acq-modal-head">
-              <h2>Kết thúc nhận hàng (Hoàn tất một phần)</h2>
+              <div><h2>Báo vấn đề · Chờ nhà cung cấp bổ sung</h2><p>Phiếu vẫn tiếp tục cho đến khi nhận đủ hàng đạt chất lượng.</p></div>
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFinishOpen(false)}><X size={16} /></button>
             </div>
             <p style={{ margin: 0, fontSize: 13.5, color: '#334155' }}>
-              Các cuốn sách chưa nhận sẽ được đánh dấu là <strong>Hết hàng / Không cung ứng được</strong>. Nếu Admin đã thanh toán trước cho phần thiếu này, hệ thống sẽ tự động chuyển trạng thái thanh toán sang <strong>Chờ hoàn tiền</strong> và bạn có thể bấm <strong>Tạo phiếu mua bù</strong> ngay sau đó.
+              Ghi rõ số lượng đã nhận, số lượng còn chờ và vấn đề cần xử lý. Nội dung này sẽ được lưu vào lịch sử và thông báo cho Admin.
             </p>
             <label className="acq-field">
-              <span>Lý do kết thúc sớm / thiếu hàng *</span>
+              <span>Báo cáo tình trạng và số lượng cần bổ sung *</span>
               <textarea rows={3} required value={finishReason} onChange={(e) => setFinishReason(e.target.value)} />
             </label>
             <div className="acq-modal-footer">
               <button type="button" className="acq-btn acq-btn-secondary" onClick={() => setFinishOpen(false)}>Hủy</button>
-              <button type="submit" className="acq-btn acq-btn-warn" disabled={saving}>Xác nhận kết thúc nhận hàng</button>
+              <button type="submit" className="acq-btn acq-btn-warn" disabled={saving}>Gửi báo cáo cho Admin</button>
             </div>
           </form>
         </div>

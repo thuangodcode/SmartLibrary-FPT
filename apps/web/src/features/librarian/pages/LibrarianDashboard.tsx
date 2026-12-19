@@ -12,12 +12,14 @@ import {
   LayoutDashboard,
   LoaderCircle,
   RotateCcw,
+  QrCode,
   Users,
   Warehouse,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import { API_BASE_URL } from '../../../config';
+import LibrarianPickupQrScannerModal from '../../../components/circulation/LibrarianPickupQrScannerModal';
 import './LibrarianDashboard.css';
 
 interface DashboardStats {
@@ -46,6 +48,8 @@ const LibrarianDashboard = () => {
   const [circulationStats, setCirculationStats] = useState<CirculationStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [statsError, setStatsError] = useState(false);
+  const [qrScanOpen, setQrScanOpen] = useState(false);
+  const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
   const accessToken = useAuthStore((state) => state.accessToken);
 
   useEffect(() => {
@@ -83,7 +87,7 @@ const LibrarianDashboard = () => {
     };
     void loadDashboard();
     return () => { active = false; };
-  }, [accessToken]);
+  }, [accessToken, dashboardRefreshKey]);
 
   const count = (value?: number) => loading ? '—' : (value ?? 0).toLocaleString('vi-VN');
   const metrics = [
@@ -132,16 +136,16 @@ const LibrarianDashboard = () => {
         {loading && <div className="lib-refresh-state"><LoaderCircle className="lib-spin" size={17} /><span>Đang cập nhật...</span></div>}
       </header>
 
-      <section className="lib-desk-actions" aria-label="Thao tác mượn trả tại quầy">
+      <section className="lib-desk-actions" aria-label="Thao t\u00e1c m\u01b0\u1ee3n s\u00e1ch t\u1ea1i qu\u1ea7y">
+        <button type="button" className="lib-desk-action lib-desk-action--qr" onClick={() => setQrScanOpen(true)}>
+          <span className="lib-desk-action-icon"><QrCode size={25} /></span>
+          <span className="lib-desk-action-copy"><strong>Quét mã QR nhận sách</strong><small>Quét mã để xác nhận giao sách cho độc giả tại quầy.</small></span>
+          <span className="lib-desk-action-cta">Bắt đầu quét <ArrowRight size={17} /></span>
+        </button>
         <Link to="/librarian/circulation/direct-borrow" className="lib-desk-action lib-desk-action--borrow">
           <span className="lib-desk-action-icon"><BookOpen size={25} /></span>
-          <span className="lib-desk-action-copy"><strong>Lập phiếu mượn tại quầy</strong><small>Tra cứu độc giả và sách, ghi nhận giao sách trực tiếp.</small></span>
+          <span className="lib-desk-action-copy"><strong>Mượn tại quầy</strong><small>Lập phiếu mượn trực tiếp cùng độc giả.</small></span>
           <span className="lib-desk-action-cta">Bắt đầu mượn <ArrowRight size={17} /></span>
-        </Link>
-        <Link to="/librarian/circulation/return?mode=barcode" className="lib-desk-action lib-desk-action--return">
-          <span className="lib-desk-action-icon"><RotateCcw size={25} /></span>
-          <span className="lib-desk-action-copy"><strong>Ghi nhận trả sách</strong><small>Quét hoặc nhập mã vạch để nhận sách và cập nhật tình trạng.</small></span>
-          <span className="lib-desk-action-cta">Bắt đầu trả <ArrowRight size={17} /></span>
         </Link>
       </section>
 
@@ -184,6 +188,7 @@ const LibrarianDashboard = () => {
         <div className="lib-secondary-links">
           <Link to="/librarian/circulation/reservations"><Bookmark size={16} />Đặt chỗ</Link>
           <Link to="/librarian/circulation/fines"><CircleDollarSign size={16} />Phí phạt</Link>
+          <Link to="/librarian/circulation/return"><RotateCcw size={16} />Tr? s?ch</Link>
           <Link to="/librarian/books/copies"><Warehouse size={16} />Kho sách</Link>
           <Link to="/librarian/readers"><Users size={16} />Độc giả</Link>
           <Link to="/librarian/registrations"><FileCheck size={16} />Duyệt đăng ký{dashboardStats?.pendingRegistrations ? ` (${dashboardStats.pendingRegistrations})` : ''}</Link>
@@ -191,6 +196,7 @@ const LibrarianDashboard = () => {
         </div>
         {dashboardStats && <p className="lib-secondary-summary">{dashboardStats.availableCopies.toLocaleString('vi-VN')} bản sao sẵn sàng · {dashboardStats.totalReaders.toLocaleString('vi-VN')} độc giả</p>}
       </section>
+      <LibrarianPickupQrScannerModal open={qrScanOpen} onClose={() => setQrScanOpen(false)} onConfirmed={() => { setQrScanOpen(false); setDashboardRefreshKey((key) => key + 1); }} />
     </div>
   );
 };

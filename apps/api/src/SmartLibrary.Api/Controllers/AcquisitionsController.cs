@@ -4,9 +4,11 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SmartLibrary.Application.Common;
+using SmartLibrary.Application.Features.Notifications;
 using SmartLibrary.Application.Interfaces;
 using SmartLibrary.Domain.Entities;
 using SmartLibrary.Domain.Enums;
+using SmartLibrary.Domain.Rules;
 using SmartLibrary.Infrastructure.Persistence;
 
 namespace SmartLibrary.Api.Controllers;
@@ -18,11 +20,14 @@ public sealed class AcquisitionsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IStorageService _storage;
+    private readonly INotificationRealtimePublisher _notificationPublisher;
+    private readonly List<InboxNotificationDto> _pendingRealtimeNotifications = [];
 
-    public AcquisitionsController(AppDbContext db, IStorageService storage)
+    public AcquisitionsController(AppDbContext db, IStorageService storage, INotificationRealtimePublisher notificationPublisher)
     {
         _db = db;
         _storage = storage;
+        _notificationPublisher = notificationPublisher;
     }
 
     private Guid CurrentUserId =>
@@ -39,6 +44,77 @@ public sealed class AcquisitionsController : ControllerBase
         return string.IsNullOrWhiteSpace(name) ? (User.IsInRole("Admin") ? "Quản trị viên" : "Thủ thư") : name;
     }
 
+    [HttpGet("/api/v1/acquisition-suppliers")]
+    public async Task<IActionResult> ListSuppliers(CancellationToken ct = default)
+    {
+        var suppliers = await _db.AcquisitionSuppliers.AsNoTracking()
+            .Where(x => !x.IsDeleted)
+            .OrderBy(x => x.Name)
+            .Select(x => new { x.Id, x.Name, x.Country, x.WebsiteUrl, x.Channel })
+            .ToListAsync(ct);
+        return Ok(ApiResponse<object>.Ok(suppliers));
+    }
+
+    [HttpPost("/api/v1/acquisition-suppliers")]
+    public async Task<IActionResult> CreateSupplier([FromBody] SupplierDto dto, CancellationToken ct = default)
+    {
+        var name = dto.Name?.Trim() ?? string.Empty;
+        if (name.Length == 0 || name.Length > 200) return BadRequest(ApiResponse<object>.Fail("Tên nhà cung cấp là bắt buộc và tối đa 200 ký tự."));
+        var normalized = name.ToLower();
+        if (await _db.AcquisitionSuppliers.AnyAsync(x => !x.IsDeleted && x.Name.ToLower() == normalized, ct))
+            return Conflict(ApiResponse<object>.Fail("Nhà cung cấp này đã tồn tại."));
+        var supplier = new AcquisitionSupplier
+        {
+            Name = name,
+            Country = string.IsNullOrWhiteSpace(dto.Country) ? "Việt Nam" : dto.Country.Trim(),
+            WebsiteUrl = NormalizeWebsite(dto.WebsiteUrl),
+            Channel = ValidSupplierChannel(dto.Channel) ? dto.Channel! : "DirectSupplier"
+        };
+        _db.AcquisitionSuppliers.Add(supplier);
+        await _db.SaveChangesAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { supplier.Id, supplier.Name, supplier.Country, supplier.WebsiteUrl, supplier.Channel }));
+    }
+
+    [HttpPut("/api/v1/acquisition-suppliers/{id:guid}")]
+    public async Task<IActionResult> UpdateSupplier(Guid id, [FromBody] SupplierDto dto, CancellationToken ct = default)
+    {
+        var supplier = await _db.AcquisitionSuppliers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        if (supplier is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy nhà cung cấp."));
+        var name = dto.Name?.Trim() ?? string.Empty;
+        if (name.Length == 0 || name.Length > 200) return BadRequest(ApiResponse<object>.Fail("Tên nhà cung cấp là bắt buộc và tối đa 200 ký tự."));
+        var normalized = name.ToLower();
+        if (await _db.AcquisitionSuppliers.AnyAsync(x => x.Id != id && !x.IsDeleted && x.Name.ToLower() == normalized, ct))
+            return Conflict(ApiResponse<object>.Fail("Nhà cung cấp này đã tồn tại."));
+        supplier.Name = name;
+        supplier.Country = string.IsNullOrWhiteSpace(dto.Country) ? "Việt Nam" : dto.Country.Trim();
+        supplier.WebsiteUrl = NormalizeWebsite(dto.WebsiteUrl);
+        supplier.Channel = ValidSupplierChannel(dto.Channel) ? dto.Channel! : "DirectSupplier";
+        supplier.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { supplier.Id, supplier.Name, supplier.Country, supplier.WebsiteUrl, supplier.Channel }));
+    }
+
+    [HttpDelete("/api/v1/acquisition-suppliers/{id:guid}")]
+    public async Task<IActionResult> DeleteSupplier(Guid id, CancellationToken ct = default)
+    {
+        var supplier = await _db.AcquisitionSuppliers.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, ct);
+        if (supplier is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy nhà cung cấp."));
+        supplier.IsDeleted = true;
+        supplier.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { supplier.Id }));
+    }
+
+    private static string NormalizeWebsite(string? value)
+    {
+        var website = value?.Trim() ?? string.Empty;
+        if (website.Length == 0) return string.Empty;
+        return website.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || website.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            ? website : $"https://{website}";
+    }
+
+    private static bool ValidSupplierChannel(string? channel) => channel is "DirectSupplier" or "EcommerceWebsite" or "PublisherWebsite" or "Intermediary";
+
     private async Task NotifyRoleAsync(string roleName, string title, string message, Guid entityId, string href, CancellationToken ct)
     {
         var roleId = await _db.Database
@@ -54,32 +130,45 @@ public sealed class AcquisitionsController : ControllerBase
         var metadata = JsonSerializer.Serialize(new { href, entityId });
         foreach (var uid in userIds)
         {
+            var notificationId = Guid.NewGuid();
+            var now = DateTime.UtcNow;
             _db.Notifications.Add(new Notification
             {
-                Id = Guid.NewGuid(),
+                Id = notificationId,
                 UserId = uid,
                 Title = title,
                 Message = message,
                 Type = "acquisition",
                 Metadata = metadata,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = now
             });
+            _pendingRealtimeNotifications.Add(new InboxNotificationDto { Id = notificationId, UserId = uid, Title = title, Message = message, Type = "acquisition", Href = href, CreatedAt = now });
         }
     }
 
     private void NotifyUser(Guid userId, string title, string message, Guid entityId, string href)
     {
         if (userId == Guid.Empty) return;
+        var notificationId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
         _db.Notifications.Add(new Notification
         {
-            Id = Guid.NewGuid(),
+            Id = notificationId,
             UserId = userId,
             Title = title,
             Message = message,
             Type = "acquisition",
             Metadata = JsonSerializer.Serialize(new { href, entityId }),
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = now
         });
+        _pendingRealtimeNotifications.Add(new InboxNotificationDto { Id = notificationId, UserId = userId, Title = title, Message = message, Type = "acquisition", Href = href, CreatedAt = now });
+    }
+
+    private async Task PublishPendingNotificationsAsync(CancellationToken ct)
+    {
+        foreach (var notification in _pendingRealtimeNotifications)
+            await _notificationPublisher.PublishCreatedAsync(notification, ct);
+        _pendingRealtimeNotifications.Clear();
     }
 
     [HttpGet]
@@ -156,7 +245,9 @@ public sealed class AcquisitionsController : ControllerBase
             NetPaidVnd = Math.Max(0, x.ActualPaidVnd - x.RefundReceivedVnd),
             x.Priority,
             Status = x.Status.ToString(),
+            x.CreatedById,
             PaymentStatus = x.PaymentStatus.ToString(),
+            PaymentTerms = x.PaymentTerms.ToString(),
             x.ParentRequestId,
             x.ExpectedDeliveryDate,
             x.CreatedAt,
@@ -170,14 +261,26 @@ public sealed class AcquisitionsController : ControllerBase
             TotalCancelledQuantity = x.Items.Sum(i => i.CancelledQuantity)
         }).ToList();
 
+        var financiallyApprovedStatuses = new[]
+        {
+            AcquisitionStatus.Approved,
+            AcquisitionStatus.InTransit,
+            AcquisitionStatus.Receiving,
+            AcquisitionStatus.WaitingSupplement,
+            AcquisitionStatus.Completed,
+            AcquisitionStatus.PartiallyCompleted
+        };
+        var financiallyApprovedRows = rows.Where(x =>
+            x.Type == AcquisitionType.Purchase && financiallyApprovedStatuses.Contains(x.Status)).ToList();
+
         var summary = new
         {
             totalCount = rows.Count,
             pendingApprovalCount = rows.Count(x => x.Status == AcquisitionStatus.PendingApproval),
-            receivingCount = rows.Count(x => x.Status is AcquisitionStatus.Approved or AcquisitionStatus.Receiving),
+            receivingCount = rows.Count(x => x.Status is AcquisitionStatus.Approved or AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement),
             completedCount = rows.Count(x => x.Status is AcquisitionStatus.Completed or AcquisitionStatus.PartiallyCompleted),
-            totalEstimatedVnd = rows.Where(x => x.Type == AcquisitionType.Purchase && x.Status != AcquisitionStatus.Rejected && x.Status != AcquisitionStatus.Cancelled).Sum(x => x.EstimatedTotalVnd),
-            totalApprovedVnd = rows.Where(x => x.Type == AcquisitionType.Purchase && x.Status is AcquisitionStatus.Approved or AcquisitionStatus.Receiving or AcquisitionStatus.Completed or AcquisitionStatus.PartiallyCompleted).Sum(x => x.ApprovedTotalVnd),
+            totalEstimatedVnd = financiallyApprovedRows.Sum(x => x.EstimatedTotalVnd),
+            totalApprovedVnd = financiallyApprovedRows.Sum(x => x.ApprovedTotalVnd),
             totalActualPaidVnd = rows.Sum(x => x.ActualPaidVnd),
             totalRefundRequiredVnd = rows.Sum(x => x.RefundRequiredVnd),
             totalRefundReceivedVnd = rows.Sum(x => x.RefundReceivedVnd),
@@ -194,6 +297,7 @@ public sealed class AcquisitionsController : ControllerBase
             .Include(x => x.Items)
             .Include(x => x.Receipts).ThenInclude(r => r.Items)
             .Include(x => x.Payments)
+            .Include(x => x.FundHandovers)
             .Include(x => x.Histories)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (req is null)
@@ -206,6 +310,11 @@ public sealed class AcquisitionsController : ControllerBase
         if (req.ApprovedById.HasValue) actorIds.Add(req.ApprovedById.Value);
         foreach (var r in req.Receipts) actorIds.Add(r.ReceivedById);
         foreach (var p in req.Payments) actorIds.Add(p.RecordedById);
+        foreach (var handover in req.FundHandovers)
+        {
+            actorIds.Add(handover.AdminId);
+            actorIds.Add(handover.LibrarianId);
+        }
         var actorIdList = actorIds.ToList();
         var userNames = await _db.UserProfiles.AsNoTracking()
             .Where(u => actorIdList.Contains(u.Id))
@@ -232,6 +341,7 @@ public sealed class AcquisitionsController : ControllerBase
             req.EstimatedTotalVnd,
             req.ApprovedTotalVnd,
             req.ActualPaidVnd,
+            TotalFundTransferredVnd = req.FundHandovers.Sum(h => h.AmountVnd),
             req.RefundRequiredVnd,
             req.RefundReceivedVnd,
             NetPaidVnd = Math.Max(0, req.ActualPaidVnd - req.RefundReceivedVnd),
@@ -240,7 +350,9 @@ public sealed class AcquisitionsController : ControllerBase
             req.Priority,
             req.ExpectedDeliveryDate,
             Status = req.Status.ToString(),
+            req.CreatedById,
             PaymentStatus = req.PaymentStatus.ToString(),
+            PaymentTerms = req.PaymentTerms.ToString(),
             req.AdminNote,
             req.ParentRequestId,
             req.CreatedAt,
@@ -261,6 +373,8 @@ public sealed class AcquisitionsController : ControllerBase
                 i.CategoryId,
                 CategoryName = i.CategoryId.HasValue ? categoryMap.GetValueOrDefault(i.CategoryId.Value, "") : "",
                 i.Language,
+                i.Description,
+                i.CoverImageUrl,
                 i.ProposedQuantity,
                 i.ApprovedQuantity,
                 i.ReceivedQuantity,
@@ -305,6 +419,18 @@ public sealed class AcquisitionsController : ControllerBase
                 p.Notes,
                 p.TransactionDate,
                 RecordedByName = userNames.GetValueOrDefault(p.RecordedById, "Admin")
+            }).ToList(),
+            FundHandovers = req.FundHandovers.OrderByDescending(h => h.HandedOverAt).Select(h => new
+            {
+                h.Id,
+                h.AmountVnd,
+                h.PaymentMethod,
+                h.ReferenceCode,
+                h.ProofUrl,
+                h.Notes,
+                h.HandedOverAt,
+                AdminName = userNames.GetValueOrDefault(h.AdminId, "Admin"),
+                LibrarianName = userNames.GetValueOrDefault(h.LibrarianId, "Thủ thư")
             }).ToList(),
             Histories = req.Histories.OrderByDescending(h => h.CreatedAt).Select(h => new
             {
@@ -386,6 +512,8 @@ public sealed class AcquisitionsController : ControllerBase
                 Edition = itemDto.Edition?.Trim(),
                 CategoryId = itemDto.CategoryId,
                 Language = string.IsNullOrWhiteSpace(itemDto.Language) ? "vi" : itemDto.Language.Trim(),
+                Description = itemDto.Description?.Trim(),
+                CoverImageUrl = itemDto.CoverImageUrl?.Trim(),
                 ProposedQuantity = itemDto.ProposedQuantity,
                 ApprovedQuantity = dto.Type == AcquisitionType.Donation ? itemDto.ProposedQuantity : 0,
                 ReceivedQuantity = 0,
@@ -449,6 +577,7 @@ public sealed class AcquisitionsController : ControllerBase
             });
 
             await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
             await tx.CommitAsync(ct);
             return Ok(ApiResponse<object>.Ok(new { request.Id, request.Code, Status = request.Status.ToString() }));
         }
@@ -482,6 +611,7 @@ public sealed class AcquisitionsController : ControllerBase
         }
 
         await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { request.Id, request.Code, Status = request.Status.ToString() }));
     }
 
@@ -495,9 +625,13 @@ public sealed class AcquisitionsController : ControllerBase
         if (req is null)
             return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
 
-        // Rule 2: Cannot modify supplier/website/items after Admin approval
-        if (req.Status is not (AcquisitionStatus.Draft or AcquisitionStatus.NeedsRevision))
-            return Conflict(ApiResponse<object>.Fail("Phiếu đã được gửi duyệt hoặc phê duyệt, không thể tự ý chỉnh sửa nhà cung cấp/nội dung. Hãy tạo phiếu mới hoặc yêu cầu duyệt lại."));
+        if (req.CreatedById != CurrentUserId)
+            return Forbid();
+
+        // Librarians may correct their own request while it is awaiting review.
+        // Once approved, the request content is locked.
+        if (req.Status is not (AcquisitionStatus.Draft or AcquisitionStatus.NeedsRevision or AcquisitionStatus.PendingApproval))
+            return Conflict(ApiResponse<object>.Fail("Chỉ có thể chỉnh sửa phiếu nháp, cần chỉnh sửa hoặc đang chờ duyệt. Phiếu đã được Admin duyệt nên không thể thay đổi."));
 
         var validationError = ValidateSaveDto(dto);
         if (validationError is not null)
@@ -551,6 +685,8 @@ public sealed class AcquisitionsController : ControllerBase
                 Edition = itemDto.Edition?.Trim(),
                 CategoryId = itemDto.CategoryId,
                 Language = string.IsNullOrWhiteSpace(itemDto.Language) ? "vi" : itemDto.Language.Trim(),
+                Description = itemDto.Description?.Trim(),
+                CoverImageUrl = itemDto.CoverImageUrl?.Trim(),
                 ProposedQuantity = itemDto.ProposedQuantity,
                 ApprovedQuantity = 0,
                 ReceivedQuantity = 0,
@@ -564,7 +700,7 @@ public sealed class AcquisitionsController : ControllerBase
         }
 
         req.EstimatedTotalVnd = CalculateTotalVnd(newItems.Sum(i => i.ProposedQuantity * i.UnitPriceVnd), req.ShippingFee, req.TaxFee, rate);
-        if (dto.SubmitNow)
+        if (dto.SubmitNow || prevStatus == AcquisitionStatus.PendingApproval)
             req.Status = AcquisitionStatus.PendingApproval;
 
         _db.AcquisitionHistories.Add(new AcquisitionHistory
@@ -592,6 +728,7 @@ public sealed class AcquisitionsController : ControllerBase
         }
 
         await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { req.Id, req.Code, Status = req.Status.ToString() }));
     }
 
@@ -634,6 +771,7 @@ public sealed class AcquisitionsController : ControllerBase
             ct);
 
         await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { req.Id, Status = req.Status.ToString() }));
     }
 
@@ -654,6 +792,8 @@ public sealed class AcquisitionsController : ControllerBase
 
         if (string.Equals(decision, "Approve", StringComparison.OrdinalIgnoreCase))
         {
+            if (!Enum.TryParse<AcquisitionPaymentTerms>(dto.PaymentTerms, true, out var paymentTerms))
+                return BadRequest(ApiResponse<object>.Fail("Vui lòng chọn phương thức thanh toán."));
             var overrides = dto.ItemApprovals?.ToDictionary(x => x.ItemId, x => x.ApprovedQuantity) ?? new Dictionary<Guid, int>();
             var totalApprovedQty = 0;
             foreach (var item in req.Items)
@@ -673,6 +813,7 @@ public sealed class AcquisitionsController : ControllerBase
                 req.TaxFee,
                 req.ExchangeRate);
             req.Status = AcquisitionStatus.Approved;
+            req.PaymentTerms = paymentTerms;
             req.ApprovedById = actorId;
             req.ApprovedAt = now;
             req.AdminNote = dto.Note?.Trim();
@@ -758,21 +899,118 @@ public sealed class AcquisitionsController : ControllerBase
         }
 
         await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { req.Id, Status = req.Status.ToString(), req.ApprovedTotalVnd }));
     }
 
-    [HttpPost("{id:guid}/payments")]
+    [HttpPost("{id:guid}/request-payment-meeting")]
     [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> RequestPaymentMeeting(Guid id, CancellationToken ct = default)
+    {
+        var req = await _db.AcquisitionRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
+        if (req.Type != AcquisitionType.Purchase || req.PaymentTerms != AcquisitionPaymentTerms.Prepay || req.Status is not (AcquisitionStatus.Approved or AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement))
+            return Conflict(ApiResponse<object>.Fail("Chỉ có thể mời thủ thư nhận tiền cho phiếu mua sách đã duyệt theo phương thức thanh toán trước."));
+
+        var totalHandedOver = await _db.AcquisitionFundHandovers
+            .Where(x => x.AcquisitionRequestId == req.Id)
+            .SumAsync(x => (decimal?)x.AmountVnd, ct) ?? 0m;
+        var remainingAmount = Math.Max(0m, req.ApprovedTotalVnd - totalHandedOver - req.ActualPaidVnd);
+        if (remainingAmount <= 0)
+            return Conflict(ApiResponse<object>.Fail("Phiếu này đã được thanh toán đủ."));
+
+        var roleId = await _db.Database
+            .SqlQuery<Guid>($"SELECT id AS \"Value\" FROM roles WHERE LOWER(name) = {"librarian"} LIMIT 1")
+            .SingleOrDefaultAsync(ct);
+        if (roleId == Guid.Empty) return Conflict(ApiResponse<object>.Fail("Không tìm thấy vai trò thủ thư."));
+
+        var recipientId = await _db.UserProfiles.AsNoTracking()
+            .Where(user => user.Id == req.CreatedById && user.RoleId == roleId && user.IsActive && user.Status == AccountStatus.Active)
+            .Select(user => (Guid?)user.Id)
+            .FirstOrDefaultAsync(ct);
+        if (!recipientId.HasValue) return Conflict(ApiResponse<object>.Fail("Thủ thư tạo phiếu không còn hoạt động để nhận thông báo."));
+        var recipientIds = new[] { recipientId.Value };
+
+        var now = DateTime.UtcNow;
+        var href = $"/librarian/books/acquisitions?id={id}";
+        var title = "Mời đến văn phòng nhận tiền nhập sách";
+        var message = $"Vui lòng đến văn phòng Admin nhận {remainingAmount:N0} VND để thanh toán phiếu {req.Code} · {req.Title}.";
+        var notifications = recipientIds.Select(userId => new Notification
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            Title = title,
+            Message = message,
+            Type = "acquisition-payment-meeting",
+            Metadata = JsonSerializer.Serialize(new { href, entityId = id }),
+            CreatedAt = now
+        }).ToList();
+        _db.Notifications.AddRange(notifications);
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
+        {
+            Id = Guid.NewGuid(),
+            AcquisitionRequestId = id,
+            ActorId = CurrentUserId,
+            ActorName = await GetActorNameAsync(CurrentUserId, ct),
+            Action = "Mời thủ thư đến văn phòng nhận tiền",
+            FromStatus = req.Status.ToString(),
+            ToStatus = req.Status.ToString(),
+            Note = $"Đã gửi thông báo nhận {remainingAmount:N0} VND đến {recipientIds.Length} thủ thư.",
+            CreatedAt = now
+        });
+        await _db.SaveChangesAsync(ct);
+
+        foreach (var notification in notifications)
+        {
+            await _notificationPublisher.PublishCreatedAsync(new InboxNotificationDto
+            {
+                Id = notification.Id,
+                UserId = notification.UserId,
+                Title = notification.Title,
+                Message = notification.Message,
+                Type = notification.Type,
+                IsRead = false,
+                Href = href,
+                CreatedAt = notification.CreatedAt
+            }, ct);
+        }
+
+        return Ok(ApiResponse<object>.Ok(new { recipientCount = notifications.Count, amountVnd = remainingAmount }));
+    }
+
+    [HttpPost("{id:guid}/payments")]
+    [Authorize(Roles = "Admin,Librarian")]
     public async Task<IActionResult> RecordPayment(Guid id, [FromBody] RecordAcquisitionPaymentDto dto, CancellationToken ct = default)
     {
-        var req = await _db.AcquisitionRequests.Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == id, ct);
+        var req = await _db.AcquisitionRequests.Include(x => x.Items).Include(x => x.Payments).FirstOrDefaultAsync(x => x.Id == id, ct);
         if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
+        var isLibrarian = User.IsInRole("Librarian");
+        if (isLibrarian && (req.CreatedById != CurrentUserId
+            || dto.PaymentType != AcquisitionPaymentType.Payment))
+            return Forbid();
+        if (!isLibrarian && dto.PaymentType == AcquisitionPaymentType.Payment)
+            return Forbid();
         if (req.Type == AcquisitionType.Donation)
             return BadRequest(ApiResponse<object>.Fail("Phiếu sách tặng/biếu không phát sinh thanh toán."));
         if (req.Status is AcquisitionStatus.Draft or AcquisitionStatus.PendingApproval or AcquisitionStatus.NeedsRevision or AcquisitionStatus.Rejected)
             return Conflict(ApiResponse<object>.Fail("Chỉ ghi nhận thanh toán/hoàn tiền cho phiếu đã được phê duyệt."));
+        if (dto.PaymentType == AcquisitionPaymentType.Payment && req.PaymentTerms == AcquisitionPaymentTerms.PayAfterInspection && req.Status is not (AcquisitionStatus.Receiving or AcquisitionStatus.Completed))
+            return Conflict(ApiResponse<object>.Fail("Chỉ thanh toán sau khi thủ thư đã nhận và kiểm tra đủ hàng."));
         if (dto.AmountVnd <= 0)
             return BadRequest(ApiResponse<object>.Fail("Số tiền phải lớn hơn 0."));
+        if (dto.PaymentType == AcquisitionPaymentType.Payment && string.IsNullOrWhiteSpace(dto.ProofUrl))
+            return BadRequest(ApiResponse<object>.Fail("Cần đính kèm ảnh biên lai/chuyển khoản thanh toán cho nhà cung cấp."));
+        if (isLibrarian && req.PaymentTerms == AcquisitionPaymentTerms.Prepay)
+        {
+            var handedOver = await _db.AcquisitionFundHandovers
+                .Where(x => x.AcquisitionRequestId == req.Id)
+                .SumAsync(x => (decimal?)x.AmountVnd, ct) ?? 0m;
+            var availableFunds = Math.Max(0m, handedOver - req.ActualPaidVnd);
+            if (dto.AmountVnd > availableFunds)
+                return BadRequest(ApiResponse<object>.Fail($"Số tiền thanh toán vượt quá khoản Admin đã bàn giao còn lại {availableFunds:N0} VND."));
+        }
+        if (dto.PaymentType == AcquisitionPaymentType.Payment && dto.AmountVnd > Math.Max(0m, req.ApprovedTotalVnd - req.ActualPaidVnd))
+            return BadRequest(ApiResponse<object>.Fail($"Số tiền thanh toán vượt quá khoản còn phải trả {Math.Max(0m, req.ApprovedTotalVnd - req.ActualPaidVnd):N0} VND."));
 
         var actorId = CurrentUserId;
         var actorName = await GetActorNameAsync(actorId, ct);
@@ -813,6 +1051,25 @@ public sealed class AcquisitionsController : ControllerBase
 
         RecalculatePaymentStatus(req);
         req.UpdatedAt = now;
+        var autoCompleted = dto.PaymentType == AcquisitionPaymentType.Payment
+            && CanAutoCompletePaidPurchase(req, payment);
+        if (autoCompleted)
+        {
+            var previousStatus = req.Status;
+            req.Status = AcquisitionStatus.Completed;
+            _db.AcquisitionHistories.Add(new AcquisitionHistory
+            {
+                Id = Guid.NewGuid(),
+                AcquisitionRequestId = req.Id,
+                ActorId = actorId,
+                ActorName = actorName,
+                Action = "Tự động hoàn tất phiếu sau khi đã nhận đủ sách và lưu chứng từ thanh toán",
+                FromStatus = previousStatus.ToString(),
+                ToStatus = AcquisitionStatus.Completed.ToString(),
+                Note = "Đã nhận đủ số lượng đạt chuẩn vào kho và đã lưu chứng từ thanh toán nhà cung cấp.",
+                CreatedAt = now
+            });
+        }
 
         _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
@@ -827,7 +1084,17 @@ public sealed class AcquisitionsController : ControllerBase
             CreatedAt = now
         });
 
+        if (isLibrarian)
+        {
+            await NotifyRoleAsync("Admin", "Thủ thư đã thanh toán nhà cung cấp", $"Thủ thư đã ghi nhận thanh toán {payment.AmountVnd:N0} VND cho phiếu {req.Code} và đính kèm chứng từ.", req.Id, $"/admin/acquisitions?id={req.Id}", ct);
+        }
+        if (autoCompleted)
+        {
+            await NotifyRoleAsync("Admin", "Phiếu nhập sách đã hoàn tất", $"Phiếu {req.Code} đã nhận đủ sách đạt chuẩn, có chứng từ thanh toán và được tự động hoàn tất.", req.Id, $"/admin/acquisitions?id={req.Id}", ct);
+        }
+
         await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
         return Ok(ApiResponse<object>.Ok(new
         {
             payment.Id,
@@ -838,6 +1105,136 @@ public sealed class AcquisitionsController : ControllerBase
         }));
     }
 
+    [HttpPost("{id:guid}/fund-handovers")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> RecordFundHandover(Guid id, [FromBody] RecordAcquisitionFundHandoverDto dto, CancellationToken ct = default)
+    {
+        var req = await _db.AcquisitionRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
+        if (req.Type != AcquisitionType.Purchase || req.PaymentTerms != AcquisitionPaymentTerms.Prepay)
+            return Conflict(ApiResponse<object>.Fail("Chỉ ghi nhận bàn giao tiền cho phiếu mua sách đã chọn phương thức thanh toán trước."));
+        if (req.Status is not (AcquisitionStatus.Approved or AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement))
+            return Conflict(ApiResponse<object>.Fail("Phiếu cần được Admin duyệt trước khi bàn giao tiền cho thủ thư."));
+        if (dto.AmountVnd <= 0)
+            return BadRequest(ApiResponse<object>.Fail("Số tiền bàn giao phải lớn hơn 0."));
+        if (dto.AmountVnd != Math.Round(dto.AmountVnd, 0))
+            return BadRequest(ApiResponse<object>.Fail("Số tiền VND phải là số nguyên, không có phần thập phân."));
+        if (dto.PaymentMethod is not ("Cash" or "BankTransfer"))
+            return BadRequest(ApiResponse<object>.Fail("Chọn tiền mặt hoặc chuyển khoản ngân hàng."));
+        if (dto.PaymentMethod == "BankTransfer" && string.IsNullOrWhiteSpace(dto.ProofUrl))
+            return BadRequest(ApiResponse<object>.Fail("Cần tải ảnh biên lai khi bàn giao tiền bằng chuyển khoản."));
+
+        var handedOver = await _db.AcquisitionFundHandovers
+            .Where(x => x.AcquisitionRequestId == req.Id)
+            .SumAsync(x => (decimal?)x.AmountVnd, ct) ?? 0m;
+        var remaining = Math.Max(0m, req.ApprovedTotalVnd - handedOver);
+        if (dto.AmountVnd > remaining)
+            return BadRequest(ApiResponse<object>.Fail($"Số tiền bàn giao vượt quá phần còn lại {remaining:N0} VND."));
+
+        var now = DateTime.UtcNow;
+        var transfer = new AcquisitionFundHandover
+        {
+            AcquisitionRequestId = req.Id,
+            LibrarianId = req.CreatedById,
+            AdminId = CurrentUserId,
+            AmountVnd = Math.Round(dto.AmountVnd, 0),
+            PaymentMethod = dto.PaymentMethod,
+            ReferenceCode = dto.ReferenceCode?.Trim(),
+            ProofUrl = dto.ProofUrl?.Trim(),
+            Notes = dto.Notes?.Trim(),
+            HandedOverAt = now,
+            CreatedAt = now
+        };
+        _db.AcquisitionFundHandovers.Add(transfer);
+        _db.AcquisitionHistories.Add(new AcquisitionHistory
+        {
+            Id = Guid.NewGuid(),
+            AcquisitionRequestId = req.Id,
+            ActorId = CurrentUserId,
+            ActorName = await GetActorNameAsync(CurrentUserId, ct),
+            Action = "Bàn giao tiền cho thủ thư",
+            FromStatus = req.Status.ToString(),
+            ToStatus = req.Status.ToString(),
+            Note = $"Đã bàn giao {transfer.AmountVnd:N0} VND bằng {(dto.PaymentMethod == "Cash" ? "tiền mặt" : "chuyển khoản")}.{(string.IsNullOrWhiteSpace(transfer.ReferenceCode) ? "" : $" Mã giao dịch: {transfer.ReferenceCode}.")}",
+            CreatedAt = now
+        });
+        NotifyUser(req.CreatedById,
+            "Admin đã bàn giao tiền nhập sách",
+            $"Admin đã bàn giao {transfer.AmountVnd:N0} VND ({(dto.PaymentMethod == "Cash" ? "tiền mặt" : "chuyển khoản")}) cho phiếu {req.Code} · {req.Title}.",
+            req.Id,
+            $"/librarian/books/acquisitions?id={req.Id}");
+
+        await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            transfer.Id,
+            transfer.AmountVnd,
+            TotalFundTransferredVnd = handedOver + transfer.AmountVnd,
+            RemainingVnd = Math.Max(0m, req.ApprovedTotalVnd - handedOver - transfer.AmountVnd)
+        }));
+    }
+
+    [HttpPost("{id:guid}/shipping")]
+    [Authorize(Roles = "Librarian")]
+    public async Task<IActionResult> MarkInTransit(Guid id, CancellationToken ct = default)
+    {
+        var req = await _db.AcquisitionRequests.FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
+        if (req.Type == AcquisitionType.Donation)
+            return Conflict(ApiResponse<object>.Fail("Donation acquisition requests cannot be shipped."));
+        if (req.Status != AcquisitionStatus.Approved)
+            return Conflict(ApiResponse<object>.Fail("Chỉ phiếu đã được Admin duyệt mới có thể chuyển sang Đang vận chuyển."));
+        var totalHandedOver = await _db.AcquisitionFundHandovers
+            .Where(x => x.AcquisitionRequestId == req.Id)
+            .SumAsync(x => (decimal?)x.AmountVnd, ct) ?? 0m;
+        if (!AcquisitionWorkflowRules.CanMarkInTransit(req.Status, req.PaymentTerms, req.ApprovedTotalVnd, totalHandedOver))
+            return Conflict(ApiResponse<object>.Fail("Phiếu yêu cầu thanh toán trước. Admin cần ghi nhận đủ khoản thanh toán trước khi cập nhật vận chuyển."));
+
+        var actorId = CurrentUserId;
+        var actorName = await GetActorNameAsync(actorId, ct);
+        var previous = req.Status;
+        req.Status = AcquisitionStatus.InTransit;
+        req.UpdatedAt = DateTime.UtcNow;
+        _db.AcquisitionHistories.Add(new AcquisitionHistory { Id = Guid.NewGuid(), AcquisitionRequestId = id, ActorId = actorId, ActorName = actorName, Action = "Cập nhật đang vận chuyển", FromStatus = previous.ToString(), ToStatus = req.Status.ToString(), Note = "Thủ thư đã đặt hàng và nhà cung cấp bắt đầu giao hàng.", CreatedAt = req.UpdatedAt });
+        await NotifyRoleAsync("Admin", "Phiếu nhập sách đang vận chuyển", $"Phiếu {req.Code} đã được thủ thư cập nhật sang Đang vận chuyển.", id, $"/admin/acquisitions?id={id}", ct);
+        await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { req.Id, Status = req.Status.ToString() }));
+    }
+
+    [HttpPost("{id:guid}/delivery-status")]
+    [Authorize(Roles = "Librarian")]
+    public async Task<IActionResult> UpdateDeliveryStatus(Guid id, [FromBody] UpdateAcquisitionDeliveryDto dto, CancellationToken ct = default)
+    {
+        var req = await _db.AcquisitionRequests.Include(x => x.Items).Include(x => x.Payments).FirstOrDefaultAsync(x => x.Id == id, ct);
+        if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
+        if (req.Status is not (AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement))
+            return Conflict(ApiResponse<object>.Fail("Phiếu chưa ở trạng thái vận chuyển hoặc tiếp nhận."));
+
+        var needsSupplement = string.Equals(dto.Decision, "WaitingSupplement", StringComparison.OrdinalIgnoreCase);
+        if (!needsSupplement && !string.Equals(dto.Decision, "Completed", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(ApiResponse<object>.Fail("Chọn xác nhận hoàn tất hoặc báo chờ bổ sung."));
+        if (needsSupplement && string.IsNullOrWhiteSpace(dto.Note))
+            return BadRequest(ApiResponse<object>.Fail("Vui lòng ghi rõ vấn đề và số lượng cần nhà cung cấp bổ sung."));
+        if (!needsSupplement && req.Items.Any(x => x.ReceivedQuantity + x.CancelledQuantity < x.ApprovedQuantity))
+            return Conflict(ApiResponse<object>.Fail("Chưa thể hoàn tất: số lượng nhận đạt chưa đủ số đã duyệt. Hãy nhận bổ sung hoặc báo chờ bổ sung."));
+        if (!needsSupplement && req.Type == AcquisitionType.Purchase && !CanAutoCompletePaidPurchase(req))
+            return Conflict(ApiResponse<object>.Fail("Phiếu chỉ tự hoàn tất khi đã nhận đủ sách đạt chuẩn, thanh toán đủ cho nhà cung cấp và có chứng từ thanh toán."));
+        var actorId = CurrentUserId;
+        var actorName = await GetActorNameAsync(actorId, ct);
+        var previous = req.Status;
+        req.Status = needsSupplement ? AcquisitionStatus.WaitingSupplement : AcquisitionStatus.Completed;
+        req.AdminNote = needsSupplement ? dto.Note!.Trim() : null;
+        req.UpdatedAt = DateTime.UtcNow;
+        var action = needsSupplement ? "Báo chờ nhà cung cấp bổ sung" : "Xác nhận giao hàng hoàn tất";
+        _db.AcquisitionHistories.Add(new AcquisitionHistory { Id = Guid.NewGuid(), AcquisitionRequestId = id, ActorId = actorId, ActorName = actorName, Action = action, FromStatus = previous.ToString(), ToStatus = req.Status.ToString(), Note = dto.Note?.Trim(), CreatedAt = req.UpdatedAt });
+        await NotifyRoleAsync("Admin", needsSupplement ? "Phiếu nhập sách đang chờ bổ sung" : "Phiếu nhập sách đã hoàn tất", needsSupplement ? $"Phiếu {req.Code}: {dto.Note}" : $"Thủ thư đã xác nhận phiếu {req.Code} nhận đủ hàng đạt chất lượng.", id, $"/admin/acquisitions?id={id}", ct);
+        await _db.SaveChangesAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { req.Id, Status = req.Status.ToString() }));
+    }
+
     [HttpPost("{id:guid}/receipts")]
     [Authorize(Roles = "Librarian")]
     public async Task<IActionResult> ReceiveBatch(Guid id, [FromBody] CreateAcquisitionReceiptDto dto, CancellationToken ct = default)
@@ -845,12 +1242,15 @@ public sealed class AcquisitionsController : ControllerBase
         var req = await _db.AcquisitionRequests
             .Include(x => x.Items)
             .Include(x => x.Receipts)
+            .Include(x => x.Payments)
             .FirstOrDefaultAsync(x => x.Id == id, ct);
         if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
 
         // Rule 3: Independent of payment status! Can receive as soon as Approved or Receiving.
-        if (req.Status is not (AcquisitionStatus.Approved or AcquisitionStatus.Receiving))
-            return Conflict(ApiResponse<object>.Fail("Chỉ có thể tiếp nhận sách cho phiếu ở trạng thái Đã duyệt hoặc Đang tiếp nhận."));
+        if (req.Status is not (AcquisitionStatus.Approved or AcquisitionStatus.InTransit or AcquisitionStatus.Receiving or AcquisitionStatus.WaitingSupplement))
+            return Conflict(ApiResponse<object>.Fail("Chỉ có thể tiếp nhận sách cho phiếu đã duyệt, đang vận chuyển, đang tiếp nhận hoặc chờ bổ sung."));
+        if (!req.Items.Any(item => item.ApprovedQuantity - item.ReceivedQuantity - item.CancelledQuantity > 0))
+            return Conflict(ApiResponse<object>.Fail("Phiếu đã nhận đủ số lượng được duyệt. Không còn sách chờ tiếp nhận."));
         if (dto.Items is null || dto.Items.Count == 0)
             return BadRequest(ApiResponse<object>.Fail("Cần nhập số lượng cho ít nhất 1 đầu sách trong đợt nhận."));
 
@@ -918,11 +1318,14 @@ public sealed class AcquisitionsController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Vui lòng nhập ít nhất 1 cuốn sách được giao trong đợt này."));
 
         var allFulfilled = req.Items.All(i => i.ReceivedQuantity + i.CancelledQuantity >= i.ApprovedQuantity);
-        var hasCancelled = req.Items.Any(i => i.CancelledQuantity > 0);
-        req.Status = allFulfilled
-            ? (hasCancelled ? AcquisitionStatus.PartiallyCompleted : AcquisitionStatus.Completed)
-            : AcquisitionStatus.Receiving;
+        var hasDeliveryIssue = receipt.Items.Any(i => i.DamagedQuantity > 0 || i.WrongItemQuantity > 0);
+        var hasOutstanding = !allFulfilled || hasDeliveryIssue;
+        req.Status = hasOutstanding ? AcquisitionStatus.WaitingSupplement : AcquisitionStatus.Receiving;
         req.UpdatedAt = now;
+        var autoCompleted = !hasOutstanding
+            && (req.Type == AcquisitionType.Donation || CanAutoCompletePaidPurchase(req));
+        if (autoCompleted)
+            req.Status = AcquisitionStatus.Completed;
 
         _db.AcquisitionHistories.Add(new AcquisitionHistory
         {
@@ -932,13 +1335,47 @@ public sealed class AcquisitionsController : ControllerBase
             ActorName = actorName,
             Action = $"Tiếp nhận đợt {receipt.BatchNumber}",
             FromStatus = prevStatus.ToString(),
-            ToStatus = req.Status.ToString(),
+            ToStatus = autoCompleted ? AcquisitionStatus.Receiving.ToString() : req.Status.ToString(),
             Note = $"Giao {totalDeliveredInBatch} cuốn · Nhập kho đạt chuẩn {totalAcceptedInBatch} cuốn.{(string.IsNullOrWhiteSpace(receipt.Notes) ? "" : $" {receipt.Notes}")}",
             CreatedAt = now
         });
 
+        if (autoCompleted)
+        {
+            _db.AcquisitionHistories.Add(new AcquisitionHistory
+            {
+                Id = Guid.NewGuid(),
+                AcquisitionRequestId = req.Id,
+                ActorId = actorId,
+                ActorName = actorName,
+                Action = req.Type == AcquisitionType.Purchase
+                    ? "Tự động hoàn tất phiếu sau khi nhận đủ sách và có chứng từ thanh toán"
+                    : "Tự động hoàn tất phiếu sau khi nhập đủ sách tặng vào kho",
+                FromStatus = AcquisitionStatus.Receiving.ToString(),
+                ToStatus = AcquisitionStatus.Completed.ToString(),
+                Note = req.Type == AcquisitionType.Purchase
+                    ? "Đã nhận đủ số lượng đạt chuẩn vào kho và đã lưu chứng từ thanh toán nhà cung cấp."
+                    : "Đã nhận đủ số lượng đạt chuẩn vào kho.",
+                CreatedAt = now
+            });
+        }
+
+        if (req.Status == AcquisitionStatus.WaitingSupplement)
+        {
+            var issue = string.IsNullOrWhiteSpace(receipt.Notes) ? "Thủ thư ghi nhận số lượng thiếu, hàng hỏng hoặc giao sai và đang yêu cầu nhà cung cấp xử lý/bổ sung." : receipt.Notes;
+            req.AdminNote = issue;
+            await NotifyRoleAsync("Admin", "Phiếu nhập sách cần bổ sung", $"Phiếu {req.Code}: {issue}", req.Id, $"/admin/acquisitions?id={req.Id}", ct);
+        }
+        else if (autoCompleted)
+        {
+            await NotifyRoleAsync("Admin", "Phiếu nhập sách đã tự hoàn tất", req.Type == AcquisitionType.Purchase
+                ? $"Phiếu {req.Code} đã nhận đủ sách đạt chuẩn, có chứng từ thanh toán và được tự động hoàn tất."
+                : $"Phiếu tặng sách {req.Code} đã nhận đủ sách đạt chuẩn và được tự động hoàn tất.", req.Id, $"/admin/acquisitions?id={req.Id}", ct);
+        }
+
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        await PublishPendingNotificationsAsync(ct);
 
         return Ok(ApiResponse<object>.Ok(new
         {
@@ -946,83 +1383,6 @@ public sealed class AcquisitionsController : ControllerBase
             receipt.BatchNumber,
             totalAcceptedInBatch,
             Status = req.Status.ToString()
-        }));
-    }
-
-    [HttpPost("{id:guid}/finish-receiving")]
-    [Authorize(Roles = "Librarian")]
-    public async Task<IActionResult> FinishReceiving(Guid id, [FromBody] FinishReceivingDto dto, CancellationToken ct = default)
-    {
-        var req = await _db.AcquisitionRequests.Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == id, ct);
-        if (req is null) return NotFound(ApiResponse<object>.Fail("Không tìm thấy phiếu nhập sách."));
-        if (req.Status is not (AcquisitionStatus.Approved or AcquisitionStatus.Receiving))
-            return Conflict(ApiResponse<object>.Fail("Phiếu không ở trạng thái đang tiếp nhận."));
-
-        var reason = string.IsNullOrWhiteSpace(dto.Reason) ? "Nhà cung cấp hết hàng / không thể giao thêm." : dto.Reason.Trim();
-        var itemReasons = dto.ItemReasons?.ToDictionary(x => x.ItemId, x => x.Reason) ?? new Dictionary<Guid, string>();
-        var totalCancelled = 0;
-
-        foreach (var item in req.Items)
-        {
-            var remaining = Math.Max(0, item.ApprovedQuantity - item.ReceivedQuantity - item.CancelledQuantity);
-            if (remaining > 0)
-            {
-                item.CancelledQuantity += remaining;
-                item.CancelReason = itemReasons.TryGetValue(item.Id, out var r) && !string.IsNullOrWhiteSpace(r) ? r.Trim() : reason;
-                totalCancelled += remaining;
-            }
-        }
-
-        var actorId = CurrentUserId;
-        var actorName = await GetActorNameAsync(actorId, ct);
-        var now = DateTime.UtcNow;
-        var prevStatus = req.Status;
-
-        var anyShortage = req.Items.Any(i => i.CancelledQuantity > 0);
-        req.Status = anyShortage ? AcquisitionStatus.PartiallyCompleted : AcquisitionStatus.Completed;
-
-        // Reconcile refund requirement if already paid more than actual received value
-        var actualReceivedGoodsVnd = req.Items.Sum(i => i.ReceivedQuantity * i.UnitPriceVnd);
-        var finalExpectedPayableVnd = CalculateTotalVnd(actualReceivedGoodsVnd, req.ShippingFee, req.TaxFee, req.ExchangeRate);
-        if (req.ActualPaidVnd > finalExpectedPayableVnd)
-        {
-            req.RefundRequiredVnd = Math.Max(req.RefundRequiredVnd, req.ActualPaidVnd - finalExpectedPayableVnd);
-        }
-        RecalculatePaymentStatus(req);
-        req.UpdatedAt = now;
-
-        _db.AcquisitionHistories.Add(new AcquisitionHistory
-        {
-            Id = Guid.NewGuid(),
-            AcquisitionRequestId = req.Id,
-            ActorId = actorId,
-            ActorName = actorName,
-            Action = anyShortage ? "Kết thúc nhận hàng (Hoàn tất một phần)" : "Hoàn tất tiếp nhận",
-            FromStatus = prevStatus.ToString(),
-            ToStatus = req.Status.ToString(),
-            Note = anyShortage ? $"Không cung ứng được {totalCancelled} cuốn. Lý do: {reason}" : "Đã nhận đủ sách.",
-            CreatedAt = now
-        });
-
-        if (req.RefundRequiredVnd > req.RefundReceivedVnd)
-        {
-            await NotifyRoleAsync(
-                "Admin",
-                "Phiếu nhập sách phát sinh cần hoàn tiền",
-                $"Phiếu {req.Code} kết thúc với {totalCancelled} cuốn thiếu. Cần theo dõi hoàn tiền {req.RefundRequiredVnd - req.RefundReceivedVnd:N0} đ.",
-                req.Id,
-                $"/admin/acquisitions?id={req.Id}",
-                ct);
-        }
-
-        await _db.SaveChangesAsync(ct);
-        return Ok(ApiResponse<object>.Ok(new
-        {
-            req.Id,
-            Status = req.Status.ToString(),
-            PaymentStatus = req.PaymentStatus.ToString(),
-            totalCancelled,
-            req.RefundRequiredVnd
         }));
     }
 
@@ -1082,6 +1442,8 @@ public sealed class AcquisitionsController : ControllerBase
                 Edition = m.Edition,
                 CategoryId = m.CategoryId,
                 Language = m.Language,
+                Description = m.Description,
+                CoverImageUrl = m.CoverImageUrl,
                 ProposedQuantity = m.CancelledQuantity,
                 UnitPrice = m.UnitPrice,
                 UnitPriceVnd = m.UnitPriceVnd,
@@ -1161,6 +1523,23 @@ public sealed class AcquisitionsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { url }));
     }
 
+    [HttpPost("upload-payment-receipt")]
+    [Authorize(Roles = "Admin,Librarian")]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadPaymentReceipt(IFormFile file, CancellationToken ct = default)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(ApiResponse<object>.Fail("Chọn ảnh biên lai chuyển khoản."));
+        if (file.Length > 10 * 1024 * 1024)
+            return BadRequest(ApiResponse<object>.Fail("Ảnh biên lai tối đa 10MB."));
+        if (file.ContentType is not ("image/jpeg" or "image/png" or "image/webp"))
+            return BadRequest(ApiResponse<object>.Fail("Biên lai chỉ nhận ảnh JPG, PNG hoặc WEBP."));
+
+        await using var stream = file.OpenReadStream();
+        var url = await _storage.UploadFileAsync(stream, $"acquisitions/payment-receipts/{Guid.NewGuid():N}-{Path.GetFileName(file.FileName)}", file.ContentType, ct);
+        return Ok(ApiResponse<object>.Ok(new { url }));
+    }
+
     private static string? ValidateSaveDto(SaveAcquisitionRequestDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.Title))
@@ -1183,10 +1562,17 @@ public sealed class AcquisitionsController : ControllerBase
         {
             if (string.IsNullOrWhiteSpace(item.BookTitle))
                 return "Tên sách không được để trống.";
+            if (string.IsNullOrWhiteSpace(item.CoverImageUrl))
+                return $"Vui lòng tải ảnh bìa cho '{item.BookTitle}'.";
             if (item.ProposedQuantity is < 1 or > 500)
                 return $"Số lượng đề xuất của '{item.BookTitle}' phải từ 1 đến 500.";
-            if (dto.Type == AcquisitionType.Purchase && item.UnitPrice < 0)
-                return $"Đơn giá của '{item.BookTitle}' không được âm.";
+            if (dto.Type == AcquisitionType.Purchase)
+            {
+                if (item.UnitPrice < 0)
+                    return $"Đơn giá của '{item.BookTitle}' không được âm.";
+                if (item.BookId is null && !item.CategoryId.HasValue)
+                    return $"Vui lòng chọn danh mục cho đầu sách mới '{item.BookTitle}'.";
+            }
         }
         return null;
     }
@@ -1219,6 +1605,17 @@ public sealed class AcquisitionsController : ControllerBase
             : AcquisitionPaymentStatus.Paid;
     }
 
+    private static bool CanAutoCompletePaidPurchase(AcquisitionRequest req, AcquisitionPayment? pendingPayment = null)
+        => req.Type == AcquisitionType.Purchase
+            && req.Status == AcquisitionStatus.Receiving
+            && req.Items.Count > 0
+            && req.Items.All(item => item.ReceivedQuantity + item.CancelledQuantity >= item.ApprovedQuantity)
+            && req.ActualPaidVnd >= req.ApprovedTotalVnd
+            && (req.Payments.Any(payment => payment.PaymentType == AcquisitionPaymentType.Payment
+                    && !string.IsNullOrWhiteSpace(payment.ProofUrl))
+                || (pendingPayment?.PaymentType == AcquisitionPaymentType.Payment
+                    && !string.IsNullOrWhiteSpace(pendingPayment.ProofUrl)));
+
     private async Task IntakeAcceptedCopiesToWarehouseAsync(AcquisitionRequestItem item, int quantity, CancellationToken ct)
     {
         if (quantity <= 0) return;
@@ -1238,6 +1635,13 @@ public sealed class AcquisitionsController : ControllerBase
                 .Where(b => b.Code.StartsWith(codePrefix))
                 .Select(b => b.Code)
                 .ToListAsync(ct);
+            // Include books created earlier in this same receipt. They are still only
+            // tracked as Added, so a database query alone would assign the same code
+            // to multiple new titles in one delivery batch and violate the unique index.
+            existingCodes.AddRange(_db.ChangeTracker.Entries<Book>()
+                .Where(entry => entry.State == EntityState.Added
+                    && entry.Entity.Code.StartsWith(codePrefix, StringComparison.OrdinalIgnoreCase))
+                .Select(entry => entry.Entity.Code));
             var maxSeq = existingCodes
                 .Select(c => c.Length > codePrefix.Length && int.TryParse(c[codePrefix.Length..], out var n) ? n : 0)
                 .DefaultIfEmpty(0)
@@ -1254,7 +1658,15 @@ public sealed class AcquisitionsController : ControllerBase
                 PublishedYear = item.PublishYear,
                 Language = string.IsNullOrWhiteSpace(item.Language) ? "vi" : item.Language,
                 Price = item.UnitPriceVnd,
-                Description = $"Nhập kho từ phiếu nhập sách ({item.Publisher ?? "Thư viện"}).",
+                Description = string.IsNullOrWhiteSpace(item.Description)
+                    ? $"Nhập kho từ phiếu nhập sách ({item.Publisher ?? "Thư viện"})."
+                    : item.Description.Trim(),
+                CustomFieldsJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["publisher"] = item.Publisher?.Trim() ?? string.Empty,
+                    ["edition"] = item.Edition?.Trim() ?? string.Empty
+                }.Where(pair => !string.IsNullOrWhiteSpace(pair.Value)).ToDictionary(pair => pair.Key, pair => pair.Value)),
+                CoverImageUrl = item.CoverImageUrl?.Trim(),
                 TotalCopies = 0,
                 AvailableCopies = 0,
                 CreatedAt = DateTime.UtcNow,
@@ -1274,6 +1686,28 @@ public sealed class AcquisitionsController : ControllerBase
             }
             _db.Books.Add(book);
             item.BookId = book.Id;
+        }
+        else
+        {
+            // Reuse the catalog record selected in the proposal, filling only missing
+            // bibliographic fields so receiving the request never overwrites catalog data.
+            book.Isbn ??= item.Isbn?.Trim();
+            book.PublishedYear ??= item.PublishYear;
+            if (string.IsNullOrWhiteSpace(book.Description))
+                book.Description = item.Description?.Trim();
+            if (string.IsNullOrWhiteSpace(book.CoverImageUrl))
+                book.CoverImageUrl = item.CoverImageUrl?.Trim();
+            if (string.IsNullOrWhiteSpace(book.Language))
+                book.Language = string.IsNullOrWhiteSpace(item.Language) ? "vi" : item.Language.Trim();
+            if (string.IsNullOrWhiteSpace(book.CustomFieldsJson) || book.CustomFieldsJson == "{}")
+            {
+                book.CustomFieldsJson = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["publisher"] = item.Publisher?.Trim() ?? string.Empty,
+                    ["edition"] = item.Edition?.Trim() ?? string.Empty
+                }.Where(pair => !string.IsNullOrWhiteSpace(pair.Value)).ToDictionary(pair => pair.Key, pair => pair.Value));
+            }
+            book.UpdatedAt = DateTime.UtcNow;
         }
 
         var existingBarcodes = await _db.BookCopies.AsNoTracking()
@@ -1319,7 +1753,9 @@ public sealed class AcquisitionsController : ControllerBase
         string? Language,
         int ProposedQuantity,
         decimal UnitPrice,
-        string? Notes);
+        string? Notes,
+        string? Description,
+        string? CoverImageUrl);
 
     public sealed record SaveAcquisitionRequestDto(
         string Title,
@@ -1345,7 +1781,8 @@ public sealed class AcquisitionsController : ControllerBase
         List<SaveAcquisitionItemDto> Items);
 
     public sealed record ItemApprovalDto(Guid ItemId, int ApprovedQuantity);
-    public sealed record ReviewAcquisitionDto(string Decision, string? Note, List<ItemApprovalDto>? ItemApprovals);
+    public sealed record ReviewAcquisitionDto(string Decision, string? Note, List<ItemApprovalDto>? ItemApprovals, string? PaymentTerms);
+    public sealed record UpdateAcquisitionDeliveryDto(string Decision, string? Note);
 
     public sealed record RecordAcquisitionPaymentDto(
         AcquisitionPaymentType PaymentType,
@@ -1357,6 +1794,13 @@ public sealed class AcquisitionsController : ControllerBase
         string? ProofUrl,
         string? Notes,
         DateTime? TransactionDate);
+
+    public sealed record RecordAcquisitionFundHandoverDto(
+        decimal AmountVnd,
+        string PaymentMethod,
+        string? ReferenceCode,
+        string? ProofUrl,
+        string? Notes);
 
     public sealed record ReceiptItemInputDto(
         Guid AcquisitionRequestItemId,
@@ -1375,4 +1819,5 @@ public sealed class AcquisitionsController : ControllerBase
     public sealed record ItemCancelReasonDto(Guid ItemId, string Reason);
     public sealed record FinishReceivingDto(string? Reason, List<ItemCancelReasonDto>? ItemReasons);
     public sealed record CancelAcquisitionDto(string? Reason);
+    public sealed record SupplierDto(string? Name, string? Country, string? WebsiteUrl, string? Channel);
 }

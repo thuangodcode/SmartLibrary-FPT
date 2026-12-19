@@ -37,6 +37,7 @@ public sealed class AddBookAcquisitionTables : Migration
                 expected_delivery_date TIMESTAMPTZ,
                 status VARCHAR(40) NOT NULL DEFAULT 'Draft',
                 payment_status VARCHAR(40) NOT NULL DEFAULT 'Unpaid',
+                payment_terms VARCHAR(40) NOT NULL DEFAULT 'Prepay',
                 created_by_id UUID NOT NULL,
                 approved_by_id UUID,
                 approved_at TIMESTAMPTZ,

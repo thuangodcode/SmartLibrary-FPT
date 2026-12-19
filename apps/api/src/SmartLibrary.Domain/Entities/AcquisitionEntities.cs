@@ -40,6 +40,7 @@ public class AcquisitionRequest : BaseEntity
     // Dual independent statuses (Rule 3)
     public AcquisitionStatus Status { get; set; } = AcquisitionStatus.Draft;
     public AcquisitionPaymentStatus PaymentStatus { get; set; } = AcquisitionPaymentStatus.Unpaid;
+    public AcquisitionPaymentTerms PaymentTerms { get; set; } = AcquisitionPaymentTerms.Prepay;
 
     public Guid CreatedById { get; set; }
     public Guid? ApprovedById { get; set; }
@@ -54,6 +55,7 @@ public class AcquisitionRequest : BaseEntity
     public ICollection<AcquisitionRequestItem> Items { get; set; } = new List<AcquisitionRequestItem>();
     public ICollection<AcquisitionReceipt> Receipts { get; set; } = new List<AcquisitionReceipt>();
     public ICollection<AcquisitionPayment> Payments { get; set; } = new List<AcquisitionPayment>();
+    public ICollection<AcquisitionFundHandover> FundHandovers { get; set; } = new List<AcquisitionFundHandover>();
     public ICollection<AcquisitionHistory> Histories { get; set; } = new List<AcquisitionHistory>();
 }
 
@@ -69,6 +71,8 @@ public class AcquisitionRequestItem : BaseEntity
     public string? Edition { get; set; }
     public Guid? CategoryId { get; set; }
     public string Language { get; set; } = "vi";
+    public string? Description { get; set; }
+    public string? CoverImageUrl { get; set; }
 
     // 4 tracked quantities
     public int ProposedQuantity { get; set; }
@@ -125,6 +129,22 @@ public class AcquisitionPayment : BaseEntity
     public string? Notes { get; set; }
     public DateTime TransactionDate { get; set; } = DateTime.UtcNow;
     public Guid RecordedById { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public AcquisitionRequest AcquisitionRequest { get; set; } = null!;
+}
+
+public class AcquisitionFundHandover : BaseEntity
+{
+    public Guid AcquisitionRequestId { get; set; }
+    public Guid LibrarianId { get; set; }
+    public Guid AdminId { get; set; }
+    public decimal AmountVnd { get; set; }
+    public string PaymentMethod { get; set; } = "Cash";
+    public string? ReferenceCode { get; set; }
+    public string? ProofUrl { get; set; }
+    public string? Notes { get; set; }
+    public DateTime HandedOverAt { get; set; } = DateTime.UtcNow;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public AcquisitionRequest AcquisitionRequest { get; set; } = null!;

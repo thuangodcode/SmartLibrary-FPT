@@ -18,6 +18,7 @@ public sealed class AcquisitionRequestConfiguration : IEntityTypeConfiguration<A
         builder.Property(x => x.Channel).HasConversion<string>().HasMaxLength(40);
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(40);
         builder.Property(x => x.PaymentStatus).HasConversion<string>().HasMaxLength(40);
+        builder.Property(x => x.PaymentTerms).HasConversion<string>().HasMaxLength(40);
         builder.Property(x => x.SupplierName).HasMaxLength(250);
         builder.Property(x => x.SellerCountry).HasMaxLength(120);
         builder.Property(x => x.WebsiteName).HasMaxLength(150);
@@ -50,6 +51,8 @@ public sealed class AcquisitionRequestItemConfiguration : IEntityTypeConfigurati
         builder.Property(x => x.Publisher).HasMaxLength(250);
         builder.Property(x => x.Edition).HasMaxLength(100);
         builder.Property(x => x.Language).HasMaxLength(20);
+        builder.Property(x => x.Description).HasMaxLength(4000);
+        builder.Property(x => x.CoverImageUrl).HasMaxLength(1000);
         builder.Property(x => x.CancelReason).HasMaxLength(1000);
         builder.Property(x => x.Notes).HasMaxLength(1000);
     }
@@ -94,6 +97,24 @@ public sealed class AcquisitionPaymentConfiguration : IEntityTypeConfiguration<A
         builder.Property(x => x.ReferenceCode).HasMaxLength(120);
         builder.Property(x => x.ProofUrl).HasMaxLength(1000);
         builder.Property(x => x.Notes).HasMaxLength(2000);
+    }
+}
+
+public sealed class AcquisitionFundHandoverConfiguration : IEntityTypeConfiguration<AcquisitionFundHandover>
+{
+    public void Configure(EntityTypeBuilder<AcquisitionFundHandover> builder)
+    {
+        builder.ToTable("acquisition_fund_handovers");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.AmountVnd).HasPrecision(18, 2);
+        builder.Property(x => x.PaymentMethod).HasMaxLength(30);
+        builder.Property(x => x.ReferenceCode).HasMaxLength(120);
+        builder.Property(x => x.ProofUrl).HasMaxLength(1000);
+        builder.Property(x => x.Notes).HasMaxLength(2000);
+        builder.HasOne(x => x.AcquisitionRequest).WithMany(x => x.FundHandovers)
+            .HasForeignKey(x => x.AcquisitionRequestId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(x => x.AcquisitionRequestId);
     }
 }
 

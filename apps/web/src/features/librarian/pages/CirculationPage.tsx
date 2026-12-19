@@ -812,6 +812,19 @@ function LoansView() {
         ]}
       />
 
+      {(loansView === 'pending' || loansView === 'accepted') && <div className="circ-loan-quick-actions" aria-label="Thao tác mượn sách">
+        <button type="button" className="circ-loan-quick-action circ-loan-quick-action--qr" onClick={() => setQrScanOpen(true)}>
+          <span className="circ-loan-quick-action__icon"><QrCode size={22} strokeWidth={2.1} /></span>
+          <span className="circ-loan-quick-action__copy"><strong>Quét mã QR nhận sách</strong><small>Quét mã để xác nhận giao sách cho độc giả</small></span>
+          <span className="circ-loan-quick-action__arrow" aria-hidden="true">→</span>
+        </button>
+        {loansView === 'pending' && <Link className="circ-loan-quick-action circ-loan-quick-action--desk" to="/librarian/circulation/direct-borrow">
+          <span className="circ-loan-quick-action__icon"><BookOpen size={22} strokeWidth={2.1} /></span>
+          <span className="circ-loan-quick-action__copy"><strong>Mượn tại quầy</strong><small>Lập phiếu mượn trực tiếp cùng độc giả</small></span>
+          <span className="circ-loan-quick-action__arrow" aria-hidden="true">→</span>
+        </Link>}
+      </div>}
+
       {loansView === 'due' ? (
         <section className="circ-due-workspace" id="circ-panel-due" role="tabpanel" aria-labelledby="circ-tab-due" tabIndex={0}>
           <div className="circ-due-heading">
@@ -933,13 +946,7 @@ function LoansView() {
             <h2>{loansView === 'accepted' ? 'Đã tiếp nhận' : 'Yêu cầu chờ xử lý'}</h2>
             <p className="circ-card-subtitle">{loansView === 'accepted' ? 'Các yêu cầu đã được thủ thư tiếp nhận, chờ giao sách tại quầy.' : 'Tiếp nhận yêu cầu và xác nhận giao sách tại quầy.'}</p>
           </div>
-          <div className="circ-pending-tools">
-            <span className="circ-count">{filteredRequests.length} / {visibleRequests.length} yêu cầu</span>
-            <button type="button" className="circ-btn circ-btn--primary" onClick={() => setQrScanOpen(true)}>
-              <QrCode size={15} /> Quét mã QR nhận sách
-            </button>
-            {loansView === 'pending' && <Link className="circ-btn" to="/librarian/circulation/direct-borrow">Mượn tại quầy</Link>}
-          </div>
+          <span className="circ-count">{filteredRequests.length} / {visibleRequests.length} yêu cầu</span>
         </div>
         <div className="circ-pending-search">
           <DebouncedSearchInput
