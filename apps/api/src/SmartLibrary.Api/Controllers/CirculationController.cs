@@ -224,6 +224,37 @@ public class CirculationController : ControllerBase
         return Ok(ApiResponse<CirculationLoanDto>.Ok(result.Data!, new { message = "Đã quét mã QR và xác nhận giao sách thành công." }));
     }
 
+    [HttpGet("return-qr/lookup")]
+    public async Task<IActionResult> LookupReturnQr([FromQuery] string? code, CancellationToken ct)
+    {
+        var lookup = await _circulation.LookupReturnQrAsync(code, ct);
+        return Ok(ApiResponse<ReturnQrLookupDto>.Ok(lookup));
+    }
+
+    [HttpPost("return-qr/confirm")]
+    public async Task<IActionResult> ConfirmReturnQr([FromBody] ConfirmReturnQrRequest request, CancellationToken ct)
+    {
+        var result = await _circulation.ConfirmReturnQrAsync(request, CirculationService.ReadUserId(User), ct);
+        if (!result.IsSuccess)
+            return Conflict(ApiResponse<object>.Fail(result.Error!));
+        var loan = result.Data!;
+        await BroadcastBorrowUpdateAsync(loan, ct);
+        if (loan.ReadyReservationReaderId is { } readerId)
+        {
+            await _hub.Clients.Group(NotificationHub.UserGroup(readerId))
+                .SendAsync("ReservationReady", new
+                {
+                    bookId = loan.ReadyReservationBookId,
+                    bookTitle = loan.ReadyReservationBookTitle,
+                    message = $"“{loan.ReadyReservationBookTitle}” đã sẵn sàng. Hãy gửi yêu cầu mượn trước khi hết thời gian giữ."
+                }, ct);
+        }
+        var msg = loan.CreatedFineAmount is > 0
+            ? $"Đã xác nhận trả sách. Tổng phí ghi nhận: {loan.CreatedFineAmount:N0} đ{(loan.CashPaymentRecorded ? " (đã thu tiền mặt)" : "")}."
+            : "Đã xác nhận trả sách thành công.";
+        return Ok(ApiResponse<CirculationLoanDto>.Ok(loan, new { message = msg }));
+    }
+
     [HttpPost("loans/{id:guid}/reject")]
     public async Task<IActionResult> Reject(Guid id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] RejectLoanRequest? request, CancellationToken ct)
     {

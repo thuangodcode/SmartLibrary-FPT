@@ -1269,7 +1269,9 @@ public class CirculationRepository : ICirculationRepository
             Language = loan.BookCopy.Book.Language,
             CanRenew = loan.Status is BorrowStatus.Borrowed or BorrowStatus.Overdue,
             PickupQrToken = loan.PickupQrToken,
-            PickupQrUsedAt = loan.PickupQrUsedAt
+            PickupQrUsedAt = loan.PickupQrUsedAt,
+            ReturnQrToken = loan.ReturnQrToken,
+            ReturnQrUsedAt = loan.ReturnQrUsedAt
         };
     }
 
@@ -1301,6 +1303,52 @@ public class CirculationRepository : ICirculationRepository
         }
 
         return null;
+    }
+
+    public async Task<Guid?> FindLoanIdByReturnCodeAsync(string code, CancellationToken ct)
+    {
+        var normalized = code.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(normalized))
+            return null;
+
+        var byToken = await _db.BorrowRecords.AsNoTracking()
+            .Where(x => !x.IsDeleted && x.ReturnQrToken != null && x.ReturnQrToken.ToUpper() == normalized)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (byToken.HasValue)
+            return byToken.Value;
+
+        if (normalized.StartsWith("PM") && normalized.Length == 8)
+        {
+            var suffix = normalized[2..].ToLowerInvariant();
+            var candidates = await _db.BorrowRecords.AsNoTracking()
+                .Where(x => !x.IsDeleted)
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => x.Id)
+                .Take(500)
+                .ToListAsync(ct);
+            var matched = candidates.FirstOrDefault(id => id.ToString("N").EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            if (matched != Guid.Empty)
+                return matched;
+        }
+
+        // Also support BookCopy barcode lookup (prefer active Borrowed/Overdue first)
+        var byActiveBarcode = await _db.BorrowRecords.AsNoTracking()
+            .Where(x => !x.IsDeleted
+                        && (x.Status == BorrowStatus.Borrowed || x.Status == BorrowStatus.Overdue)
+                        && x.BookCopy.Barcode.ToUpper() == normalized)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        if (byActiveBarcode.HasValue)
+            return byActiveBarcode.Value;
+
+        var byAnyBarcode = await _db.BorrowRecords.AsNoTracking()
+            .Where(x => !x.IsDeleted && x.BookCopy.Barcode.ToUpper() == normalized)
+            .OrderByDescending(x => x.CreatedAt)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(ct);
+        return byAnyBarcode;
     }
 
     private static CirculationFineDto MapFine(Fine fine)

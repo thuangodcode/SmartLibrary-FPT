@@ -162,6 +162,13 @@ public class AppDbContext : DbContext
                 .IsUnique()
                 .HasDatabaseName("idx_borrow_records_pickup_qr_token")
                 .HasFilter("pickup_qr_token IS NOT NULL");
+            entity.Property(b => b.ReturnQrToken).HasColumnName("return_qr_token").HasMaxLength(64);
+            entity.Property(b => b.ReturnQrUsedAt).HasColumnName("return_qr_used_at");
+            entity.Property(b => b.ReturnQrScannedById).HasColumnName("return_qr_scanned_by_id");
+            entity.HasIndex(x => x.ReturnQrToken)
+                .IsUnique()
+                .HasDatabaseName("idx_borrow_records_return_qr_token")
+                .HasFilter("return_qr_token IS NOT NULL");
         });
 
         modelBuilder.Entity<Fine>(entity =>

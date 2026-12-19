@@ -20,6 +20,9 @@ public class BorrowRecord : AuditableEntity, ISoftDeletable
     public string? PickupQrToken { get; set; }
     public DateTime? PickupQrUsedAt { get; set; }
     public Guid? PickupQrScannedById { get; set; }
+    public string? ReturnQrToken { get; set; }
+    public DateTime? ReturnQrUsedAt { get; set; }
+    public Guid? ReturnQrScannedById { get; set; }
     public bool IsDeleted { get; set; }
 
     // Navigation

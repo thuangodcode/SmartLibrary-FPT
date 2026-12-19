@@ -350,6 +350,14 @@ try
             UPDATE borrow_records
             SET pickup_qr_token = 'SLPK-' || UPPER(SUBSTR(REPLACE(id::text, '-', ''), 1, 12))
             WHERE pickup_qr_token IS NULL AND status IN ('pending', 'approved') AND is_deleted = FALSE;
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS return_qr_token VARCHAR(64) NULL;
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS return_qr_used_at TIMESTAMPTZ NULL;
+            ALTER TABLE borrow_records ADD COLUMN IF NOT EXISTS return_qr_scanned_by_id UUID NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_borrow_records_return_qr_token
+                ON borrow_records (return_qr_token) WHERE return_qr_token IS NOT NULL;
+            UPDATE borrow_records
+            SET return_qr_token = 'SLRT-' || UPPER(SUBSTR(REPLACE(id::text, '-', ''), 1, 12))
+            WHERE return_qr_token IS NULL AND status IN ('borrowed', 'overdue') AND is_deleted = FALSE;
             """);
     }
 }

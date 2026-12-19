@@ -84,6 +84,8 @@ public record CirculationLoanDto
     public string? ReadyReservationBookTitle { get; init; }
     public string? PickupQrToken { get; init; }
     public DateTime? PickupQrUsedAt { get; init; }
+    public string? ReturnQrToken { get; init; }
+    public DateTime? ReturnQrUsedAt { get; init; }
 }
 
 public sealed record PickupQrLookupDto(
@@ -93,6 +95,23 @@ public sealed record PickupQrLookupDto(
     CirculationLoanDto? Loan);
 
 public sealed record ConfirmPickupQrRequest(string Code);
+
+public sealed record ReturnQrLookupDto(
+    bool Valid,
+    string ReasonCode,
+    string Message,
+    string SuggestedCondition,
+    int OverdueDays,
+    decimal SuggestedOverdueFine,
+    int FinePerDay,
+    CirculationLoanDto? Loan);
+
+public sealed record ConfirmReturnQrRequest(
+    string Code,
+    string Condition,
+    decimal? DamageFee = null,
+    string? Notes = null,
+    bool PaidNow = false);
 
 public record CirculationSettings
 {
@@ -294,6 +313,7 @@ public class ReturnLoanRequest
 {
     public string Barcode { get; set; } = string.Empty;
     public string? Condition { get; set; }
+    public decimal? DamageFee { get; set; }
     public string? Notes { get; set; }
     public Guid? LoanId { get; set; }
     public bool PaidNow { get; set; }
