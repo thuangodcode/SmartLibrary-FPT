@@ -183,7 +183,14 @@ export function useBookAvailability(bookId: string) {
 export interface MyOpenReservation {
   id: string;
   bookId: string;
+  readerName?: string;
+  readerEmail?: string;
+  readerCode?: string | null;
   bookTitle?: string;
+  bookCode?: string;
+  bookAuthors?: string | null;
+  qrCode?: string;
+  reservedAt?: string;
   status: string;
   expiresAt?: string | null;
   queuePosition?: number | null;

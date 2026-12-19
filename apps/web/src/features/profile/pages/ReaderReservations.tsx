@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bookmark, RefreshCw } from 'lucide-react';
+import { Bookmark, QrCode, RefreshCw } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 
 interface Reservation {
   id: string;
   bookId: string;
+  readerName?: string;
+  readerEmail?: string;
+  readerCode?: string | null;
   bookTitle: string;
+  bookCode?: string;
+  bookAuthors?: string | null;
+  qrCode?: string;
   status: string;
   reservedAt: string;
   queuedAt?: string;
@@ -48,6 +55,7 @@ export default function ReaderReservations({ token, revision }: { token: string 
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   const [cancelling, setCancelling] = useState<Reservation | null>(null);
+  const [qrItem, setQrItem] = useState<Reservation | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
@@ -122,20 +130,29 @@ export default function ReaderReservations({ token, revision }: { token: string 
       return <article className="history-record" key={item.id}>
         <div className="history-record-cover"><Bookmark size={24} /></div>
         <div className="history-record-main">
-          <div className="history-record-title"><strong>{item.bookTitle}</strong></div>
+          <div className="history-record-title">
+            <strong>{item.bookTitle}</strong>
+            {item.bookCode && <span> · Mã sách: {item.bookCode}</span>}
+          </div>
+          {item.bookAuthors && <span>Tác giả: {item.bookAuthors}</span>}
           <span>
             {reservationStatusLabel(status)}
             {status === 'pending' && item.queuePosition ? ` · Vị trí #${item.queuePosition} trong hàng đợi` : ''}
           </span>
           <span>Đặt lúc: {time(item.reservedAt)}</span>
           {status === 'pending_approval' && <span>Yêu cầu đang chờ thủ thư duyệt (chưa tính thời hạn 48 giờ).</span>}
-          {isReady && item.expiresAt && <span className="history-record-warning">Sách được giữ riêng trong 48 giờ · Gửi yêu cầu mượn trước {time(item.expiresAt)}</span>}
+          {isReady && item.expiresAt && <span className="history-record-warning">Sách được giữ riêng trong 48 giờ · Đưa mã QR cho thủ thư hoặc gửi yêu cầu mượn trước {time(item.expiresAt)}</span>}
           {(item.missCount ?? 0) === 1 && active && (
             <span className="history-record-warning">Đã lỡ lượt nhận 1 lần. Nếu tiếp tục quá hạn lần 2, yêu cầu sẽ tự động hủy và tạm khóa đặt trước 7 ngày.</span>
           )}
           {status === 'cancelled' && item.cancelReason && <span>Lý do hủy: {item.cancelReason}</span>}
         </div>
         <div className="history-record-actions">
+          {active && (
+            <button type="button" className="history-renew-button" onClick={() => setQrItem(item)}>
+              <QrCode size={14} /> Mã QR
+            </button>
+          )}
           <Link className="history-renew-button" to={`/books/${item.bookId}`}>{isReady ? 'Nhận sách ngay' : 'Xem sách'}</Link>
           {active && (
             <button type="button" className="history-renew-button" disabled={busy} onClick={() => setCancelling(item)}>
@@ -145,6 +162,30 @@ export default function ReaderReservations({ token, revision }: { token: string 
         </div>
       </article>;
     })}
+    {qrItem && (
+      <div
+        className="history-payment-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setQrItem(null);
+        }}
+      >
+        <section className="history-payment-dialog" role="dialog" aria-modal="true" aria-labelledby="reader-res-qr-title">
+          <h2 id="reader-res-qr-title">Mã QR đặt trước sách</h2>
+          <p><strong>{qrItem.bookTitle}</strong>{qrItem.bookCode ? ` (${qrItem.bookCode})` : ''}</p>
+          <div style={{ display: 'grid', justifyItems: 'center', gap: 8, padding: 14, background: '#fff', borderRadius: 10 }}>
+            <QRCodeSVG value={qrItem.qrCode || `SMARTLIB:RES:${qrItem.id}`} size={196} level="M" marginSize={4} />
+            <code style={{ fontSize: 11, color: '#475569' }}>{qrItem.qrCode || `SMARTLIB:RES:${qrItem.id}`}</code>
+          </div>
+          {qrItem.readerName && (
+            <p>Độc giả: <strong>{qrItem.readerName}</strong>{qrItem.readerCode ? ` (${qrItem.readerCode})` : ''}</p>
+          )}
+          <p>Đặt lúc: {time(qrItem.reservedAt)}</p>
+          {qrItem.expiresAt && <p>Hạn nhận sách 48h: {time(qrItem.expiresAt)}</p>}
+          <p>Đưa mã QR này cho thủ thư tại quầy để xác nhận nhận sách khi sách đã sẵn sàng.</p>
+          <button type="button" className="history-pay-button" onClick={() => setQrItem(null)}>Đóng</button>
+        </section>
+      </div>
+    )}
     {cancelling && <div className="history-payment-backdrop"><section className="history-payment-dialog" role="dialog" aria-modal="true" aria-labelledby="cancel-reservation-title">
       <h2 id="cancel-reservation-title">
         {cancelling.status.toLowerCase() === 'ready' ? 'Từ chối nhận sách đặt trước?' : 'Hủy đặt trước?'}

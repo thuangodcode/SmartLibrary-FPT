@@ -265,7 +265,15 @@ public class CirculationReservationDto
     public Guid ReaderId { get; init; }
     public Guid BookId { get; init; }
     public string ReaderName { get; init; } = string.Empty;
+    public string ReaderEmail { get; init; } = string.Empty;
+    public string? ReaderCode { get; init; }
+    public string? ReaderPhone { get; init; }
     public string BookTitle { get; init; } = string.Empty;
+    public string BookCode { get; init; } = string.Empty;
+    public string? BookIsbn { get; init; }
+    public string? BookAuthors { get; init; }
+    public string? BookCoverUrl { get; init; }
+    public string QrCode { get; init; } = string.Empty;
     public string Status { get; init; } = string.Empty;
     public DateTime ReservedAt { get; init; }
     public DateTime QueuedAt { get; init; }

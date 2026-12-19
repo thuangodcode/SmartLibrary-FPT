@@ -1405,6 +1405,61 @@ public class CirculationService
         }, ct);
     }
 
+    public async Task<Result<CirculationReservationDto>> GetReservationByQrAsync(
+        string? rawCode, CancellationToken ct = default)
+    {
+        var trimmed = rawCode?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+            return Result<CirculationReservationDto>.Failure("Nhập hoặc quét mã QR đặt chỗ hợp lệ.");
+
+        const string prefix = "SMARTLIB:RES:";
+        var idText = trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[prefix.Length..].Trim()
+            : trimmed;
+
+        if (!Guid.TryParse(idText, out var reservationId))
+            return Result<CirculationReservationDto>.Failure("Mã QR đặt chỗ không đúng định dạng (SMARTLIB:RES:...).");
+
+        await ExpireAndReadyReservationsAsync(ct);
+        var dto = await _repository.GetReservationByIdAsync(reservationId, ct);
+        return dto is null
+            ? Result<CirculationReservationDto>.Failure("Không tìm thấy phiếu đặt chỗ tương ứng với mã QR này.")
+            : Result<CirculationReservationDto>.Success(dto);
+    }
+
+    public async Task<Result<CirculationLoanDto>> ConfirmReservationPickupAsync(
+        Guid id, Guid librarianId, CancellationToken ct = default)
+    {
+        await ExpireAndReadyReservationsAsync(ct);
+        var reservation = await _repository.GetTrackedReservationAsync(id, ct);
+        if (reservation is null)
+            return Result<CirculationLoanDto>.Failure("Không tìm thấy phiếu đặt chỗ.");
+        if (reservation.Status != CirculationRules.ReservationReady)
+        {
+            return Result<CirculationLoanDto>.Failure(reservation.Status switch
+            {
+                CirculationRules.ReservationPendingApproval => "Phiếu đặt chỗ đang chờ thủ thư duyệt, chưa thể giao sách.",
+                CirculationRules.ReservationPending => "Phiếu đặt chỗ đang trong hàng đợi, chưa đến lượt nhận sách.",
+                CirculationRules.ReservationFulfilled => "Phiếu đặt chỗ này đã được xác nhận giao sách trước đó.",
+                CirculationRules.ReservationCancelled => "Phiếu đặt chỗ này đã bị hủy.",
+                CirculationRules.ReservationExpired => "Phiếu đặt chỗ này đã hết hạn nhận sách.",
+                _ => "Phiếu đặt chỗ không ở trạng thái sẵn sàng giao sách."
+            });
+        }
+
+        if (reservation.ExpiresAt.HasValue && reservation.ExpiresAt.Value <= DateTime.UtcNow)
+            return Result<CirculationLoanDto>.Failure("Phiếu đặt chỗ đã quá hạn giữ sách 48 giờ.");
+
+        return await CheckoutAsync(
+            new CheckoutRequest
+            {
+                ReaderKey = reservation.ReaderId.ToString(),
+                BookId = reservation.BookId
+            },
+            librarianId,
+            ct);
+    }
+
     public async Task<Result<bool>> CancelReservationAsync(
         Guid id, Guid actorId, bool byLibrarian, CancellationToken ct = default, string? reason = null)
     {

@@ -297,6 +297,24 @@ public class CirculationController : ControllerBase
     public async Task<IActionResult> Reservations(CancellationToken ct)
         => Ok(ApiResponse<IReadOnlyList<CirculationReservationDto>>.Ok(await _circulation.GetReservationsAsync(ct)));
 
+    [HttpGet("reservations/by-qr")]
+    public async Task<IActionResult> ReservationByQr([FromQuery] string code, CancellationToken ct)
+    {
+        var result = await _circulation.GetReservationByQrAsync(code, ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<CirculationReservationDto>.Ok(result.Data!))
+            : BadRequest(ApiResponse<object>.Fail(result.Error!));
+    }
+
+    [HttpPost("reservations/{id:guid}/confirm-pickup")]
+    public async Task<IActionResult> ConfirmReservationPickup(Guid id, CancellationToken ct)
+    {
+        var result = await _circulation.ConfirmReservationPickupAsync(id, CirculationService.ReadUserId(User), ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<CirculationLoanDto>.Ok(result.Data!, new { message = "Đã xác nhận mã QR và giao sách cho độc giả." }))
+            : BadRequest(ApiResponse<object>.Fail(result.Error!));
+    }
+
     /// <summary>Search readers for the librarian reservation form.</summary>
     [HttpGet("reservation-reader-options")]
     public async Task<IActionResult> ReservationReaderOptions(

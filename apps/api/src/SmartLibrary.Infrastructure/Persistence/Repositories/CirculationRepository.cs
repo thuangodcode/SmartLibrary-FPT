@@ -698,7 +698,7 @@ public class CirculationRepository : ICirculationRepository
         => MapReservationsAsync(
             _db.Reservations.AsNoTracking()
                 .Include(x => x.Reader)
-                .Include(x => x.Book)
+                .Include(x => x.Book).ThenInclude(b => b.Authors)
                 .Where(x => x.Status == CirculationRules.ReservationPendingApproval
                             || x.Status == CirculationRules.ReservationPending
                             || x.Status == CirculationRules.ReservationReady)
@@ -711,11 +711,22 @@ public class CirculationRepository : ICirculationRepository
         => MapReservationsAsync(
             _db.Reservations.AsNoTracking()
                 .Include(x => x.Reader)
-                .Include(x => x.Book)
+                .Include(x => x.Book).ThenInclude(b => b.Authors)
                 .Where(x => x.ReaderId == readerId)
                 .OrderByDescending(x => x.ReservedAt)
                 .ThenByDescending(x => x.Id),
             ct);
+
+    public async Task<CirculationReservationDto?> GetReservationByIdAsync(Guid id, CancellationToken ct)
+    {
+        var list = await MapReservationsAsync(
+            _db.Reservations.AsNoTracking()
+                .Include(x => x.Reader)
+                .Include(x => x.Book).ThenInclude(b => b.Authors)
+                .Where(x => x.Id == id),
+            ct);
+        return list.FirstOrDefault();
+    }
 
     public Task<Reservation?> GetTrackedReservationAsync(Guid id, CancellationToken ct)
         => _db.Reservations
@@ -1187,7 +1198,15 @@ public class CirculationRepository : ICirculationRepository
             ReaderId = x.ReaderId,
             BookId = x.BookId,
             ReaderName = x.Reader.FullName,
+            ReaderEmail = x.Reader.Email,
+            ReaderCode = x.Reader.StudentId ?? x.Reader.TeacherId ?? x.Reader.EmployeeId,
+            ReaderPhone = x.Reader.Phone,
             BookTitle = x.Book.Title,
+            BookCode = x.Book.Code,
+            BookIsbn = x.Book.Isbn,
+            BookAuthors = x.Book.Authors.Count > 0 ? string.Join(", ", x.Book.Authors.Select(a => a.Name)) : null,
+            BookCoverUrl = x.Book.CoverImageUrl,
+            QrCode = $"SMARTLIB:RES:{x.Id:D}",
             Status = x.Status,
             ReservedAt = x.ReservedAt,
             QueuedAt = x.QueuedAt,

@@ -68,6 +68,7 @@ public interface ICirculationRepository
     Task<IReadOnlyList<CirculationLoanDto>> GetPendingAsync(int finePerDay, CancellationToken ct);
     Task<IReadOnlyList<CirculationReservationDto>> GetReservationsAsync(CancellationToken ct);
     Task<IReadOnlyList<CirculationReservationDto>> GetReservationsForReaderAsync(Guid readerId, CancellationToken ct);
+    Task<CirculationReservationDto?> GetReservationByIdAsync(Guid id, CancellationToken ct);
     Task<Reservation?> GetTrackedReservationAsync(Guid id, CancellationToken ct);
     Task<bool> HasOpenReservationAsync(Guid readerId, Guid bookId, CancellationToken ct);
     Task<int> CountOpenReservationsForReaderAsync(Guid readerId, CancellationToken ct);

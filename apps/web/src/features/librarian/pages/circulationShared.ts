@@ -116,9 +116,18 @@ export interface CirculationFine {
 
 export interface CirculationReservation {
   id: string;
+  readerId?: string;
   bookId: string;
   readerName: string;
+  readerEmail?: string;
+  readerCode?: string | null;
+  readerPhone?: string | null;
   bookTitle: string;
+  bookCode?: string;
+  bookIsbn?: string | null;
+  bookAuthors?: string | null;
+  bookCoverUrl?: string | null;
+  qrCode?: string;
   status: string;
   reservedAt: string;
   queuedAt?: string;
@@ -213,7 +222,14 @@ export function formatDate(value?: string | null) {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('vi-VN');
+  return date.toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+}
+
+export function formatTime(value?: string | null) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatDateTime(value?: string | null) {

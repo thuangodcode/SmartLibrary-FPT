@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { QRCodeCanvas } from 'qrcode.react';
+import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr';
 import {
@@ -34,6 +34,7 @@ import {
   formatDateTime,
   formatDelta,
   formatMoney,
+  formatTime,
   initials,
   isCirculationTab,
   reservationLabel,
@@ -1720,6 +1721,7 @@ function ReservationsView() {
   const [reservationStatusFilter, setReservationStatusFilter] = useState<'all' | 'pending_approval' | 'pending' | 'ready'>('all');
   const [cancellingItem, setCancellingItem] = useState<CirculationReservation | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  const [qrModalItem, setQrModalItem] = useState<CirculationReservation | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1757,14 +1759,26 @@ function ReservationsView() {
   const pendingCount = reservations.filter((item) => item.status.toLowerCase() === 'pending').length;
   const readyCount = reservations.filter((item) => item.status.toLowerCase() === 'ready').length;
 
-  const filteredReservations = reservations.filter((item) => {
-    const status = item.status.toLowerCase();
-    if (reservationStatusFilter !== 'all' && status !== reservationStatusFilter) return false;
-    const query = reservationSearch.trim().toLocaleLowerCase();
-    return !query
-      || item.readerName.toLocaleLowerCase().includes(query)
-      || item.bookTitle.toLocaleLowerCase().includes(query);
-  });
+  const filteredReservations = reservations
+    .filter((item) => {
+      const status = item.status.toLowerCase();
+      if (reservationStatusFilter !== 'all' && status !== reservationStatusFilter) return false;
+      const query = reservationSearch.trim().toLocaleLowerCase();
+      return !query
+        || item.readerName.toLocaleLowerCase().includes(query)
+        || (item.readerEmail ?? '').toLocaleLowerCase().includes(query)
+        || (item.readerCode ?? '').toLocaleLowerCase().includes(query)
+        || item.bookTitle.toLocaleLowerCase().includes(query)
+        || (item.bookCode ?? '').toLocaleLowerCase().includes(query)
+        || (item.qrCode ?? `SMARTLIB:RES:${item.id}`).toLocaleLowerCase().includes(query);
+    })
+    .slice()
+    .sort((a, b) => {
+      const timeA = new Date(a.queuedAt || a.reservedAt).getTime();
+      const timeB = new Date(b.queuedAt || b.reservedAt).getTime();
+      if (timeA !== timeB) return timeA - timeB;
+      return new Date(a.reservedAt).getTime() - new Date(b.reservedAt).getTime();
+    });
 
   const post = async (url: string, body?: object) => {
     setBusy(true);
@@ -1904,7 +1918,7 @@ function ReservationsView() {
             <input
               value={reservationSearch}
               onChange={(event) => setReservationSearch(event.target.value)}
-              placeholder="Tìm theo độc giả hoặc đầu sách..."
+              placeholder="Tìm theo độc giả, MSSV, email, tên sách hoặc mã sách..."
               aria-label="Tìm đặt chỗ theo độc giả hoặc đầu sách"
             />
           </label>
@@ -1932,24 +1946,81 @@ function ReservationsView() {
           <p className="circ-empty">Không có đặt chỗ nào khớp với bộ lọc hiện tại.</p>
         ) : (
           <div className="circ-reservation-list">
-            {filteredReservations.map((item) => {
+            <div className="circ-reserve-table-head" aria-hidden="true">
+              <span>STT</span>
+              <span>Thông tin độc giả</span>
+              <span>Thông tin sách</span>
+              <span>Trạng thái &amp; Thời gian</span>
+              <span>Mã QR</span>
+              <span>Thao tác</span>
+            </div>
+            {filteredReservations.map((item, index) => {
               const statusKey = item.status.toLowerCase();
               const isPendingApproval = statusKey === 'pending_approval';
+              const isReady = statusKey === 'ready';
+              const qrValue = item.qrCode || `SMARTLIB:RES:${item.id}`;
+              const readerSubParts = [
+                item.readerCode ? `MSSV/Mã: ${item.readerCode}` : null,
+                item.readerPhone || null,
+              ].filter(Boolean);
+              const bookSubParts = [
+                item.bookCode ? `Mã sách: ${item.bookCode}` : null,
+                item.bookAuthors || null,
+              ].filter(Boolean);
               return (
-                <div className="circ-reserve-row" key={item.id}>
-                  <div className="circ-reserve-row__people">
-                    <b>{item.readerName}</b>
-                    <small>{item.bookTitle}</small>
-                    <small className="circ-reserve-meta">
-                      {item.queuePosition ? `Hàng đợi #${item.queuePosition}` : statusKey === 'ready' ? 'Đang giữ riêng 48 giờ' : 'Chưa tính 48 giờ'}
-                      {(item.missCount ?? 0) > 0 ? ` · Đã lỡ ${item.missCount} lần` : ''}
-                    </small>
+                <div className="circ-reserve-row circ-reserve-row--detailed" key={item.id}>
+                  <div className="circ-reserve-stt" aria-label={`Số thứ tự ${index + 1}`}>
+                    <span>{index + 1}</span>
                   </div>
-                  <span className={`circ-badge is-${statusKey}`}>{reservationLabel(item.status)}</span>
-                  <small className="circ-reserve-expiry">
-                    {item.expiresAt ? `Hết hạn 48h: ${formatDateTime(item.expiresAt)}` : `Đặt lúc: ${formatDateTime(item.reservedAt)}`}
-                  </small>
+                  <div className="circ-reserve-col circ-reserve-col--reader">
+                    <span className="circ-reserve-label">Độc giả</span>
+                    <b>{item.readerName}</b>
+                    {readerSubParts.length > 0 && <small>{readerSubParts.join(' · ')}</small>}
+                    {item.readerEmail && <small className="circ-reserve-email">{item.readerEmail}</small>}
+                  </div>
+                  <div className="circ-reserve-col circ-reserve-col--book">
+                    <span className="circ-reserve-label">Thông tin sách</span>
+                    <b>{item.bookTitle}</b>
+                    {bookSubParts.length > 0 && <small>{bookSubParts.join(' · ')}</small>}
+                    {(item.missCount ?? 0) > 0 && (
+                      <small className="circ-reserve-meta">Đã lỡ {item.missCount} lần</small>
+                    )}
+                  </div>
+                  <div className="circ-reserve-col circ-reserve-col--time">
+                    <span className={`circ-badge is-${statusKey}`}>{reservationLabel(item.status)}</span>
+                    <small className="circ-reserve-datetime">
+                      Ngày đặt: <strong>{formatDate(item.reservedAt)}</strong>
+                    </small>
+                    <small className="circ-reserve-datetime">
+                      Giờ đặt: <strong>{formatTime(item.reservedAt)}</strong>
+                    </small>
+                    {item.expiresAt && (
+                      <small className="circ-reserve-expiry is-highlight">
+                        Hạn 48h: {formatDateTime(item.expiresAt)}
+                      </small>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="circ-reserve-qr-thumb"
+                    onClick={() => setQrModalItem(item)}
+                    title="Bấm để phóng to mã QR"
+                  >
+                    <QRCodeSVG value={qrValue} size={104} level="M" marginSize={2} />
+                    <span>Phóng to QR</span>
+                  </button>
                   <div className="circ-reserve-actions">
+                    {isReady && (
+                      <button
+                        type="button"
+                        className="circ-btn circ-btn--primary circ-reserve-approve"
+                        disabled={busy}
+                        onClick={() => setQrModalItem(item)}
+                      >
+                        <Check size={15} />
+                        Xác nhận giao
+                      </button>
+                    )}
                     {isPendingApproval && (
                       <button
                         type="button"
@@ -1975,6 +2046,109 @@ function ReservationsView() {
                 </div>
               );
             })}
+          </div>
+        )}
+        {qrModalItem && (
+          <div
+            className="circ-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="circ-qr-reserve-title"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setQrModalItem(null);
+            }}
+          >
+            <section className="circ-card circ-qr-reserve-modal">
+              <div className="circ-qr-reserve-head">
+                <div>
+                  <h3 id="circ-qr-reserve-title">Phiếu QR đặt trước sách</h3>
+                  <p>Thủ thư đối chiếu thông tin độc giả, sách và xác nhận giao sách tại quầy.</p>
+                </div>
+                <button type="button" className="circ-btn" onClick={() => setQrModalItem(null)} aria-label="Đóng">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="circ-qr-reserve-body">
+                <div className="circ-qr-reserve-codebox">
+                  <QRCodeSVG
+                    value={qrModalItem.qrCode || `SMARTLIB:RES:${qrModalItem.id}`}
+                    size={240}
+                    level="M"
+                    marginSize={4}
+                  />
+                  <code>{qrModalItem.qrCode || `SMARTLIB:RES:${qrModalItem.id}`}</code>
+                </div>
+                <dl className="circ-qr-reserve-details">
+                  <div>
+                    <dt>Trạng thái</dt>
+                    <dd>
+                      <span className={`circ-badge is-${qrModalItem.status.toLowerCase()}`}>
+                        {reservationLabel(qrModalItem.status)}
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Độc giả</dt>
+                    <dd>
+                      <strong>{qrModalItem.readerName}</strong>
+                      {qrModalItem.readerCode ? ` (${qrModalItem.readerCode})` : ''}
+                      {qrModalItem.readerEmail ? ` · ${qrModalItem.readerEmail}` : ''}
+                      {qrModalItem.readerPhone ? ` · ${qrModalItem.readerPhone}` : ''}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Thông tin sách</dt>
+                    <dd>
+                      <strong>{qrModalItem.bookTitle}</strong>
+                      {qrModalItem.bookCode ? ` · Mã sách: ${qrModalItem.bookCode}` : ''}
+                      {qrModalItem.bookAuthors ? ` · ${qrModalItem.bookAuthors}` : ''}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Ngày đặt / Giờ đặt</dt>
+                    <dd>
+                      <strong>{formatDate(qrModalItem.reservedAt)}</strong> lúc <strong>{formatTime(qrModalItem.reservedAt)}</strong>
+                    </dd>
+                  </div>
+                  {qrModalItem.expiresAt && (
+                    <div>
+                      <dt>Hạn giữ sách 48h</dt>
+                      <dd><strong>{formatDateTime(qrModalItem.expiresAt)}</strong></dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
+              {qrModalItem.status.toLowerCase() !== 'ready' && (
+                <p className="circ-hint">
+                  {qrModalItem.status.toLowerCase() === 'pending'
+                    ? 'Phiếu này đang trong hàng đợi (chưa đến lượt nhận sách). Chỉ xác nhận giao sách khi trạng thái là Sẵn sàng nhận (48h).'
+                    : qrModalItem.status.toLowerCase() === 'pending_approval'
+                      ? 'Phiếu này đang chờ thủ thư duyệt trước khi vào hàng đợi.'
+                      : 'Phiếu đặt chỗ này không còn ở trạng thái sẵn sàng giao sách.'}
+                </p>
+              )}
+              <div className="circ-reserve-actions">
+                <button type="button" className="circ-btn" disabled={busy} onClick={() => setQrModalItem(null)}>
+                  Đóng
+                </button>
+                {qrModalItem.status.toLowerCase() === 'ready' && (
+                  <button
+                    type="button"
+                    className="circ-btn circ-btn--primary"
+                    disabled={busy}
+                    onClick={() => {
+                      const id = qrModalItem.id;
+                      void post(`/api/v1/circulation/reservations/${id}/confirm-pickup`).then((ok) => {
+                        if (ok) setQrModalItem(null);
+                      });
+                    }}
+                  >
+                    {busy ? <LoaderCircle className="spin" size={15} /> : <Check size={15} />}
+                    {busy ? 'Đang xác nhận...' : 'Xác nhận giao sách'}
+                  </button>
+                )}
+              </div>
+            </section>
           </div>
         )}
         {cancellingItem && (

@@ -52,14 +52,22 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
       return result.meta?.message || 'Đã đặt trước sách thành công.';
     },
     onSuccess: async (message) => {
-      showToast(message, 'success');
+      showToast({
+        type: 'success',
+        title: 'Đã đặt trước sách',
+        message,
+      });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
         queryClient.invalidateQueries({ queryKey: ['my-reservation-summary', accessToken] }),
       ]);
     },
     onError: (error: Error) => {
-      showToast(error.message, 'error');
+      showToast({
+        type: 'error',
+        title: 'Không thể đặt trước sách',
+        message: error.message,
+      });
     },
   });
   const displayTitle = book.title.length > 44 ? `${book.title.slice(0, 43).trimEnd()}…` : book.title;

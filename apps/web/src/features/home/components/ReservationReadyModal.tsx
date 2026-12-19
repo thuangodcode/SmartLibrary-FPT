@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, BellRing, Clock3, X } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
@@ -215,13 +216,27 @@ const ReservationReadyModal: React.FC = () => {
                   </p>
                 </>
               ) : (
-                <>
-                  <div className="res-ready-timer-row">
-                    <Clock3 size={16} />
-                    <strong>{formatCountdown(activeReservation.expiresAt, nowMs)}</strong>
+                <div className="res-ready-ready-row">
+                  <div className="res-ready-ready-info">
+                    <div className="res-ready-timer-row">
+                      <Clock3 size={16} />
+                      <strong>{formatCountdown(activeReservation.expiresAt, nowMs)}</strong>
+                    </div>
+                    <p className="res-ready-deadline">Hạn nhận sách: đến {deadlineText}</p>
+                    <p className="res-ready-qr-hint">
+                      Đưa mã QR này cho thủ thư tại quầy để xác nhận và nhận sách.
+                    </p>
                   </div>
-                  <p className="res-ready-deadline">Hạn nhận sách: đến {deadlineText}</p>
-                </>
+                  <div className="res-ready-qr-card" title={activeReservation.qrCode || `SMARTLIB:RES:${activeReservation.id}`}>
+                    <QRCodeSVG
+                      value={activeReservation.qrCode || `SMARTLIB:RES:${activeReservation.id}`}
+                      size={112}
+                      level="M"
+                      marginSize={2}
+                    />
+                    <span>QR nhận sách</span>
+                  </div>
+                </div>
               )}
             </div>
 

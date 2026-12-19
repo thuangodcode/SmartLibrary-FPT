@@ -124,6 +124,37 @@
   color: #e2e8f0;
 }
 
+.res-ready-ready-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.res-ready-ready-info {
+  min-width: 0;
+}
+
+.res-ready-qr-hint {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.res-ready-qr-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 10px;
+  background: #fff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .res-ready-actions {
   display: flex;
   flex-wrap: wrap;
