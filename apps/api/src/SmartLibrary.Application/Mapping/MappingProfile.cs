@@ -1,6 +1,7 @@
 using AutoMapper;
 using SmartLibrary.Application.Features.Books.DTOs;
 using SmartLibrary.Domain.Entities;
+using SmartLibrary.Domain.Enums;
 
 namespace SmartLibrary.Application.Mapping;
 
@@ -17,7 +18,12 @@ public class MappingProfile : Profile
             .ForMember(dest => dest.CategoryNames, opt => opt.MapFrom(src => src.Categories.Select(c => c.Name).ToList()))
             .ForMember(dest => dest.CategoryIds, opt => opt.MapFrom(src => src.Categories.Select(c => c.Id).ToList()))
             .ForMember(dest => dest.CopyLocations, opt => opt.MapFrom(src => src.Copies
-                .Where(copy => !copy.IsDeleted && copy.Location != null && copy.Location != "")
+                .Where(copy => !copy.IsDeleted
+                    && copy.IsAvailable
+                    && copy.Condition != BookCondition.Damaged
+                    && copy.Condition != BookCondition.Lost
+                    && copy.Location != null
+                    && copy.Location != "")
                 .Select(copy => copy.Location!)
                 .Distinct()
                 .OrderBy(location => location)

@@ -31,4 +31,10 @@ public class BookDto
 }
 
 /// <summary>Current physical-copy availability for a book.</summary>
-public sealed record BookAvailabilityDto(int TotalCopies, int AvailableCopies, bool CanBorrow);
+public sealed record BookAvailabilityDto(
+    int TotalCopies,
+    int AvailableCopies,
+    bool CanBorrow,
+    int BorrowedCopies = 0,
+    int InWarehouseCopies = 0,
+    int ReservedCopies = 0);

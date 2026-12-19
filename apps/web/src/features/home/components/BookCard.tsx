@@ -1,5 +1,11 @@
 import React from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, BookOpen, Check, Clock3, Star } from 'lucide-react';
+import { API_BASE_URL } from '../../../config';
+import { parseApiResponse } from '../../../lib/api';
+import { useToast } from '../../../components/ui/useToast';
+import { useAuthStore } from '../../auth/store/useAuthStore';
+import { useMyActiveLoans, useMyBookReservations } from '../hooks/useHomeData';
 import type { Book } from '../types';
 import { BookCover } from './BookCover';
 import FavoriteBookButton from './FavoriteBookButton';
@@ -11,25 +17,77 @@ interface BookCardProps {
   onSelect?: (book: Book) => void;
 }
 
+const OPEN_RESERVATION_STATUSES = new Set(['pending_approval', 'pending', 'ready']);
+
 export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
   const openBook = () => onSelect?.(book);
+  const queryClient = useQueryClient();
+  const { showToast } = useToast();
+  const user = useAuthStore((state) => state.user);
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const isReader = user?.role === 'Reader';
+  const { data: myReservations } = useMyBookReservations();
+  const { data: myActiveLoans = [] } = useMyActiveLoans();
+  const hasActiveLoan = myActiveLoans.some((loan) => loan.bookId === book.id);
+  const myOpenReservation = myReservations?.find(
+    (item) => item.bookId === book.id && OPEN_RESERVATION_STATUSES.has(item.status.toLowerCase()),
+  );
+  const myReservationStatus = myOpenReservation?.status.toLowerCase();
+  const canQuickReserve = book.status === 'reserved_only' && !myOpenReservation && !hasActiveLoan && isReader && Boolean(accessToken);
+
+  const quickReserveMutation = useMutation({
+    mutationFn: async () => {
+      const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/book-reservations`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ bookId: book.id }),
+      });
+      const result = await parseApiResponse<{ success?: boolean; error?: string; meta?: { message?: string } }>(response);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || 'Không thể đặt trước sách này.');
+      }
+      return result.meta?.message || 'Đã đặt trước sách thành công.';
+    },
+    onSuccess: async (message) => {
+      showToast(message, 'success');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
+        queryClient.invalidateQueries({ queryKey: ['my-reservation-summary', accessToken] }),
+      ]);
+    },
+    onError: (error: Error) => {
+      showToast(error.message, 'error');
+    },
+  });
   const displayTitle = book.title.length > 44 ? `${book.title.slice(0, 43).trimEnd()}…` : book.title;
   const statusBadges = {
     available: {
-      text: 'Còn sách',
+      text: 'Có sẵn',
       icon: Check,
+      modifier: '',
     },
     reserved_only: {
       text: 'Đặt trước',
       icon: Clock3,
+      modifier: '',
     },
     maintenance: {
       text: 'Bảo trì',
       icon: BookOpen,
+      modifier: '',
     },
   };
 
-  const currentStatus = statusBadges[book.status];
+  const currentStatus = hasActiveLoan
+    ? { text: 'Đang mượn', icon: BookOpen, modifier: ' is-reserved-mine' }
+    : myReservationStatus === 'ready'
+      ? { text: 'Sẵn sàng nhận', icon: Check, modifier: ' is-ready' }
+      : myReservationStatus === 'pending' || myReservationStatus === 'pending_approval'
+        ? { text: 'Đã đặt trước', icon: Clock3, modifier: ' is-reserved-mine' }
+        : statusBadges[book.status];
   const StatusIcon = currentStatus.icon;
 
   return (
@@ -90,11 +148,27 @@ export const BookCard: React.FC<BookCardProps> = ({ book, onSelect }) => {
 
         {/* Footer: Availability & CTA */}
         <div className="book-card__footer">
-          <span className="book-card__availability">
-            <StatusIcon aria-hidden="true" />
-            <span>{currentStatus.text}</span>
-            <small>{book.availableCopies}/{book.totalCopies}</small>
-          </span>
+          {canQuickReserve ? (
+            <button
+              type="button"
+              className="book-card__reserve-btn"
+              disabled={quickReserveMutation.isPending}
+              onClick={(event) => {
+                event.stopPropagation();
+                quickReserveMutation.mutate();
+              }}
+              aria-label={`Đặt trước sách ${book.title}`}
+            >
+              <Clock3 aria-hidden="true" />
+              <span>{quickReserveMutation.isPending ? 'Đang đặt…' : 'Đặt trước'}</span>
+            </button>
+          ) : (
+            <span className={`book-card__availability${currentStatus.modifier}`}>
+              <StatusIcon aria-hidden="true" />
+              <span>{currentStatus.text}</span>
+              <small>{book.availableCopies}/{book.totalCopies}</small>
+            </span>
+          )}
 
           <button
             onClick={(event) => { event.stopPropagation(); openBook(); }}

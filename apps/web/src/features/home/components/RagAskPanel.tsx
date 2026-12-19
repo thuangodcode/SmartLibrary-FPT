@@ -97,7 +97,7 @@ function answerSuggestedQuestion(questionText: string, policies: ReaderPolicyAns
     const relevantKeys: Record<string, string[]> = {
       BorrowLimit: ['max_books'],
       BorrowDuration: ['max_days', 'max_days_vi', 'renewal_days', 'max_renewals'],
-      FineFee: ['overdue_fee_per_day', 'damage_fee', 'damaged_book_fee', 'lost_book_fee', 'lost_fee'],
+      FineFee: ['overdue_fee_per_day', 'light_damage_compensation_factor', 'severe_damage_compensation_factor', 'lost_book_compensation_factor'],
       Reservation: ['allow_reservation', 'hold_hours', 'pickup_deadline_hours'],
     };
     const dynamicDetails = knowledge.parameters.filter((parameter) => relevantKeys[knowledge.policyType]?.includes(parameter.key));
@@ -202,8 +202,11 @@ const RagAskPanel = () => {
     setSelectedTopic(topic);
     setSessionActive(true);
     if (isSuggestedQuestion && firstQuestion.trim().length >= 3) {
-      const id = ++nextIdRef.current;
-      setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      if (topic.id === 'books') void runAsk(firstQuestion, undefined, topic, true);
+      else {
+        const id = ++nextIdRef.current;
+        setTurns([{ id, question: firstQuestion.trim(), result: answerSuggestedQuestion(firstQuestion, policySources) }]);
+      }
     } else if (firstQuestion.trim().length >= 3) void runAsk(firstQuestion, undefined, topic, true);
     else window.setTimeout(() => questionRef.current?.focus(), 0);
   };
@@ -243,7 +246,7 @@ const RagAskPanel = () => {
       : [...current, { id, question: prompt.trim(), loading: true }]);
 
     try {
-      const result = await askRag(accessToken, prompt.trim(), conversationContext);
+      const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
       setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
     } catch (askError) {
       const message = askError instanceof Error ? askError.message : '';
@@ -251,7 +254,7 @@ const RagAskPanel = () => {
         || message.length > 180;
       if (shouldRetry) {
         try {
-          const result = await askRag(accessToken, prompt.trim(), conversationContext);
+          const result = await askRag(accessToken, prompt.trim(), conversationContext, activeTopic?.id);
           setTurns((current) => current.map((turn) => turn.id === id ? { ...turn, result, loading: false } : turn));
           return;
         } catch (retryError) {
@@ -451,7 +454,10 @@ const RagAskPanel = () => {
                   <span>Câu hỏi gợi ý</span>
                   <div>
                     {questionsForTopic(selectedTopic, suggestions).slice(0, 4).map((item) => (
-                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }])}>{item}</button>
+                      <button type="button" key={item} disabled={sending || loadingPolicySources} onClick={() => {
+                        if (selectedTopic.id === 'books') void runAsk(item, undefined, selectedTopic);
+                        else setTurns((current) => [...current, { id: ++nextIdRef.current, question: item, result: answerSuggestedQuestion(item, policySources) }]);
+                      }}>{item}</button>
                     ))}
                     {loadingSuggestions && <small>Đang cập nhật…</small>}
                   </div>

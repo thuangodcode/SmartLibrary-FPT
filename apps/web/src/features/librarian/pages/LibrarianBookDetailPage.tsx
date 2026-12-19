@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft,
   BookOpen,
   Pencil,
   Trash2,
@@ -24,6 +23,7 @@ import { useToast } from '../../../components/ui/useToast';
 import { parseApiResponse } from '../../../lib/api';
 import type { CategoryItem } from './LibrarianCategoriesPage';
 import { CopyQrDialog, type CopyQrLabel } from '../components/CopyQrDialog';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import './LibrarianBookDetailPage.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5278';
@@ -397,14 +397,11 @@ const LibrarianBookDetailPage: React.FC = () => {
   if (error || !book) {
     return (
       <div className="lib-book-detail-page">
+        <LibrarianBackButton onClick={() => navigate(-1)} />
         <div className="lib-book-error">
           <AlertCircle size={36} color="#ef4444" />
           <h3>Không tìm thấy đầu sách</h3>
           <p>{error || 'Đầu sách không tồn tại hoặc đã bị xóa.'}</p>
-          <button type="button" className="lib-book-btn-back" onClick={() => navigate(-1)}>
-            <ArrowLeft size={16} />
-            <span>Quay lại</span>
-          </button>
         </div>
       </div>
     );
@@ -413,12 +410,8 @@ const LibrarianBookDetailPage: React.FC = () => {
   return (
     <div className="lib-book-detail-page">
       {/* ─── Navigation & Breadcrumbs ─── */}
+      <LibrarianBackButton onClick={() => navigate(-1)} />
       <div className="lib-book-detail-nav">
-        <button type="button" className="lib-book-btn-back" onClick={() => navigate(-1)}>
-          <ArrowLeft size={16} />
-          <span>Quay lại</span>
-        </button>
-
         <div className="lib-book-breadcrumb">
           <span>Thủ thư</span>
           <span>/</span>

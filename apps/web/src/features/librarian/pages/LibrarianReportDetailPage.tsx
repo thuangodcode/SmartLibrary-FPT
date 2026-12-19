@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownToLine,
-  ArrowLeft,
   ChartNoAxesCombined,
   CheckCircle2,
   Clock,
@@ -10,12 +9,13 @@ import {
   LoaderCircle,
   MessageSquareText,
 } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useAuthStore } from '../../auth/store/useAuthStore';
 import TablePagination from '../../../components/ui/TablePagination';
 import { paginateItems } from '../../../lib/paginateItems';
+import { LibrarianBackButton } from '../components/LibrarianBackButton';
 import './LibrarianReportsPage.css';
 
 interface ApiEnvelope<T> {
@@ -142,11 +142,7 @@ const LibrarianReportDetailPage: React.FC = () => {
 
   return (
     <div className="lib-reports-page">
-      <div className="lib-panel-header" style={{ marginBottom: 4 }}>
-        <Link to="/librarian/reports" className="lib-btn lib-btn-secondary" style={{ textDecoration: 'none' }}>
-          <ArrowLeft size={15} /> Quay lại danh sách
-        </Link>
-      </div>
+      <LibrarianBackButton label="Quay lại danh sách" to="/librarian/reports" />
 
       <header className="lib-reports-header">
         <div>

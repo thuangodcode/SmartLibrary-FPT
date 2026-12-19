@@ -48,6 +48,8 @@ public class AppDbContext : DbContext
     public DbSet<ReportRequest> ReportRequests => Set<ReportRequest>();
     public DbSet<BookIncident> BookIncidents => Set<BookIncident>();
     public DbSet<AiSetting> AiSettings => Set<AiSetting>();
+    public DbSet<AiMarketBookAnalysis> AiMarketBookAnalyses => Set<AiMarketBookAnalysis>();
+    public DbSet<ReaderBookSearchHistory> ReaderBookSearchHistory => Set<ReaderBookSearchHistory>();
     public DbSet<UserAiSetting> UserAiSettings => Set<UserAiSetting>();
     public DbSet<CirculationReminderSetting> CirculationReminderSettings => Set<CirculationReminderSetting>();
     public DbSet<RagDocument> RagDocuments => Set<RagDocument>();
@@ -90,7 +92,10 @@ public class AppDbContext : DbContext
             entity.Property(u => u.Status).HasConversion<string>();
             entity.Property(u => u.ReaderType).HasConversion<string>();
             entity.Property(u => u.EmployeeId).HasMaxLength(50);
+            entity.Property(u => u.ReservationBlockedUntil).HasColumnName("reservation_blocked_until");
         });
+
+        ConfigureReservation(modelBuilder);
 
         modelBuilder.Entity<Role>().ToTable("roles");
         modelBuilder.Entity<Permission>().ToTable("permissions");
@@ -490,6 +495,20 @@ public class AppDbContext : DbContext
         }
 
         return await base.SaveChangesAsync(ct);
+    }
+
+    private static void ConfigureReservation(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Reservation>(entity =>
+        {
+            entity.ToTable("reservations");
+            entity.Property(r => r.QueuedAt).HasColumnName("queued_at");
+            entity.Property(r => r.MissCount).HasColumnName("miss_count").HasDefaultValue(0);
+            entity.Property(r => r.ReminderSentAt).HasColumnName("reminder_sent_at");
+            entity.Property(r => r.ApprovedAt).HasColumnName("approved_at");
+            entity.Property(r => r.ApprovedBy).HasColumnName("approved_by");
+            entity.Property(r => r.CancelReason).HasColumnName("cancel_reason");
+        });
     }
 
     private static System.Linq.Expressions.LambdaExpression GenerateSoftDeleteFilter(Type type)

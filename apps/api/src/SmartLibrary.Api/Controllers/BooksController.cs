@@ -193,8 +193,15 @@ public class BooksController : ControllerBase
         if (!result.IsSuccess)
             return NotFound(ApiResponse<object>.Fail(result.Error!));
         var availableCopies = await _circulation.GetBorrowableCopyCountAsync(id, ct);
+        var reservedCopies = Math.Max(0, result.Data!.AvailableCopies - availableCopies);
         return Ok(ApiResponse<BookAvailabilityDto>.Ok(
-            new BookAvailabilityDto(result.Data!.TotalCopies, availableCopies, availableCopies > 0)));
+            new BookAvailabilityDto(
+                result.Data.TotalCopies,
+                availableCopies,
+                availableCopies > 0,
+                result.Data.BorrowedCopies,
+                result.Data.InWarehouseCopies,
+                reservedCopies)));
     }
 
     /// <summary>

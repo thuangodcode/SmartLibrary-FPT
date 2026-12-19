@@ -334,6 +334,7 @@
 .circ-badge.is-ready,
 .circ-badge.is-available { color: #15803d; background: #dcfce7; }
 .circ-badge.is-waiting,
+.circ-badge.is-pending_approval,
 .circ-badge.is-pendingreview { color: #c2410c; background: #ffedd5; }
 .circ-badge.is-compensationpending { color: #be123c; background: #ffe4e6; }
 .circ-badge.is-resolved { color: #15803d; background: #dcfce7; }
@@ -1787,10 +1788,45 @@
   font-size: 12px;
 }
 
-.circ-page--reservations .circ-reserve-cancel {
+.circ-page--reservations .circ-reserve-cancel,
+.circ-page--reservations .circ-reserve-approve {
   min-height: 36px;
   padding: 0 12px;
   white-space: nowrap;
+}
+
+.circ-reservation-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.circ-reserve-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.circ-reserve-meta {
+  color: #475569;
+  font-weight: 600;
+}
+
+.circ-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(15 23 42 / 48%);
+}
+
+.circ-cancel-reserve-modal {
+  display: grid;
+  width: min(100%, 480px);
+  gap: 14px;
 }
 
 .circ-page--reservations .circ-empty {
@@ -2225,6 +2261,10 @@
   gap: 16px;
   align-items: flex-end;
   margin-top: 14px;
+}
+
+.circ-return-reader-grid--reader {
+  grid-template-columns: minmax(240px, 600px);
 }
 
 .circ-return-condition-field {

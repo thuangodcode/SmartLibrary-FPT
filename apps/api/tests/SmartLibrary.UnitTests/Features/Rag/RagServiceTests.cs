@@ -37,22 +37,6 @@ public class RagServiceTests
     }
 
     [Fact]
-    public async Task AcquisitionCategoryDoesNotFallBackToBooksFromAnUnrelatedCategory()
-    {
-        _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AiSetting { IsEnabled = true, LibrarianAiEnabled = true,
-                EncryptedApiKey = "enc:AIzaSyDummyKeyForUnitTest12345" });
-        _documents.Setup(item => item.SearchCatalogAsync("Khoa học", 50, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { new RagSearchHit { Title = "Khoa học máy tính", Categories = new[] { "CNTT" } } });
-        var result = await _sut.SuggestAcquisitionsAsync("Admin", category: "Khoa học");
-        Assert.True(result.IsSuccess, result.Error);
-        Assert.Empty(result.Data!.Sources);
-        Assert.Contains("chưa có đầu sách", result.Data.Answer);
-        _gemini.Verify(item => item.GenerateAsync(It.IsAny<string>(), It.IsAny<string>(),
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
     public async Task AskAsync_WhenReaderAiDisabled_ReturnsFailure()
     {
         _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))
@@ -711,18 +695,6 @@ public class RagServiceTests
     }
 
     [Fact]
-    public async Task SuggestAcquisitionsAsync_WhenDisabled_ReturnsFailure()
-    {
-        _settingsRepository.Setup(item => item.GetOrCreateAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new AiSetting { LibrarianAiEnabled = false, EncryptedApiKey = "enc:key" });
-
-        var result = await _sut.SuggestAcquisitionsAsync("Librarian");
-
-        result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("tắt");
-    }
-
-    [Fact]
     public async Task AskAsync_WhenApiKeyInvalid_NotifiesLibrarianOwner()
     {
         var ownerId = Guid.NewGuid();
@@ -1137,7 +1109,7 @@ public class RagServiceTests
                     SourceType = "policy",
                     SourceId = Guid.NewGuid(),
                     Title = "CS05 · Phạt trả sách quá hạn",
-                    Content = "Loại: chính sách thư viện (policy)\nMã: CS05\nNhóm: FineFee\nMô tả: Mức phạt theo ngày khi trả muộn.\nTham số: overdue_fee_per_day=7000 (Phí quá hạn mỗi ngày); damage_fee=20000 (Phí hư hỏng nhẹ); lost_book_fee=100000 (Phí hư nặng / mất sách)",
+                    Content = "Mã: CS05\nTham số: overdue_fee_per_day=7000; light_damage_compensation_factor=0.3; severe_damage_compensation_factor=0.7; lost_book_compensation_factor=1.5",
                     Score = 0.93
                 }
             });
@@ -1148,8 +1120,7 @@ public class RagServiceTests
         var result = await _sut.AskAsync("Mất sách thì sẽ bị phạt bao nhiêu", "Reader");
 
         result.IsSuccess.Should().BeTrue();
-        result.Data!.Answer.Should().Contain("100.000 đồng/cuốn");
-        result.Data.Answer.Should().NotContain("cấu hình được");
+        result.Data!.Answer.Should().Contain("1.5");
         result.Data.Sources.Should().ContainSingle(source => source.Title.Contains("CS05", StringComparison.Ordinal));
     }
 

@@ -250,7 +250,7 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
         return lastNumber + 1;
     }
 
-    public async Task<(int TotalCopies, int AvailableCopies)> GetCopyAvailabilityAsync(
+    public async Task<(int TotalCopies, int AvailableCopies, int BorrowedCopies, int InWarehouseCopies)> GetCopyAvailabilityAsync(
         Guid bookId, CancellationToken ct = default)
     {
         var copies = _context.BookCopies
@@ -267,6 +267,45 @@ public class BookRepository : RepositoryBase<Book>, IBookRepository
                 && (loan.Status == BorrowStatus.Approved
                     || loan.Status == BorrowStatus.Borrowed
                     || loan.Status == BorrowStatus.Overdue)), ct);
-        return (total, available);
+        var borrowed = await copies.CountAsync(copy =>
+            _context.BorrowRecords.Any(loan =>
+                loan.BookCopyId == copy.Id
+                && (loan.Status == BorrowStatus.Approved
+                    || loan.Status == BorrowStatus.Borrowed
+                    || loan.Status == BorrowStatus.Overdue)), ct);
+        var inWarehouse = await copies.CountAsync(copy =>
+            copy.Condition != BookCondition.Damaged
+            && copy.Condition != BookCondition.Lost
+            && (copy.Location == null || copy.Location == "")
+            && !_context.BorrowRecords.Any(loan =>
+                loan.BookCopyId == copy.Id
+                && (loan.Status == BorrowStatus.Approved
+                    || loan.Status == BorrowStatus.Borrowed
+                    || loan.Status == BorrowStatus.Overdue)), ct);
+        return (total, available, borrowed, inWarehouse);
+    }
+
+    public async Task<Dictionary<Guid, List<string>>> GetShelfLocationsAsync(List<Guid> bookIds, CancellationToken ct = default)
+    {
+        if (bookIds.Count == 0) return new Dictionary<Guid, List<string>>();
+        var rows = await _context.BookCopies.AsNoTracking()
+            .Where(copy => bookIds.Contains(copy.BookId)
+                && !copy.IsDeleted
+                && copy.IsAvailable
+                && copy.Condition != BookCondition.Damaged
+                && copy.Condition != BookCondition.Lost
+                && copy.Location != null
+                && copy.Location != ""
+                && !_context.BorrowRecords.Any(loan =>
+                    loan.BookCopyId == copy.Id
+                    && (loan.Status == BorrowStatus.Approved
+                        || loan.Status == BorrowStatus.Borrowed
+                        || loan.Status == BorrowStatus.Overdue)))
+            .Select(copy => new { copy.BookId, Location = copy.Location! })
+            .Distinct()
+            .ToListAsync(ct);
+        return rows
+            .GroupBy(row => row.BookId)
+            .ToDictionary(group => group.Key, group => group.Select(row => row.Location).OrderBy(location => location).ToList());
     }
 }

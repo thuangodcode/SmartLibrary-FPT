@@ -19,8 +19,14 @@ export interface CirculationStats {
   dueSoon: number;
   suggestedFinePerDay: number;
   borrowDays: number;
-  damageFee: number;
-  lostFee: number;
+  lightDamageCompensationFactor: number;
+  severeDamageCompensationFactor: number;
+  lostBookCompensationFactor: number;
+  pickupDaysAhead: number;
+  pickupMorningStartTime: string;
+  pickupMorningEndTime: string;
+  pickupAfternoonStartTime: string;
+  pickupAfternoonEndTime: string;
 }
 
 export interface CirculationLoan {
@@ -67,6 +73,7 @@ export interface CirculationIncident {
   bookTitle: string;
   readerName: string;
   overdueDays: number;
+  bookPrice?: number | null;
   suggestedOverdueFine?: number | null;
   hasRecordedOverdueFine?: boolean;
   replacementValue?: number | null;
@@ -114,7 +121,13 @@ export interface CirculationReservation {
   bookTitle: string;
   status: string;
   reservedAt: string;
+  queuedAt?: string;
+  queuePosition?: number | null;
+  missCount?: number;
+  approvedAt?: string | null;
   expiresAt?: string | null;
+  cancelReason?: string | null;
+  notes?: string | null;
 }
 
 export interface CirculationActivity {
@@ -223,7 +236,8 @@ export function formatDelta(value?: number | null) {
 
 export function reservationLabel(status: string) {
   const key = status.toLowerCase();
-  if (key === 'ready' || key === 'available') return 'Sẵn sàng nhận';
+  if (key === 'pending_approval') return 'Chờ thủ thư duyệt';
+  if (key === 'ready' || key === 'available') return 'Sẵn sàng nhận (48h)';
   if (key === 'waiting' || key === 'pending') return 'Đang chờ';
   if (key === 'expired') return 'Hết hạn giữ';
   if (key === 'cancelled' || key === 'canceled') return 'Đã hủy';

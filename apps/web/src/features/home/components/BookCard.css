@@ -170,6 +170,40 @@ html.dark .book-card__borrow-count { color: #9bd2aa; }
 .book-card__availability small { color: var(--book-card-soft); font-size: 12px; font-weight: 600; }
 .book-card--reserved_only .book-card__availability { color: #a34d17; }
 .book-card--maintenance .book-card__availability { color: #59655e; }
+.book-card__availability.is-reserved-mine { color: #2b4f81; }
+.book-card__availability.is-ready { color: #13764d; }
+
+.book-card__reserve-btn {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid #f97316;
+  border-radius: 0;
+  background: #f97316;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.book-card__reserve-btn:hover:not(:disabled) {
+  background: #ea580c;
+  border-color: #ea580c;
+}
+
+.book-card__reserve-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.book-card__reserve-btn svg { width: 14px; height: 14px; flex: 0 0 auto; stroke-width: 2.2; }
 
 .annual-home .book-card__action {
   display: inline-flex;

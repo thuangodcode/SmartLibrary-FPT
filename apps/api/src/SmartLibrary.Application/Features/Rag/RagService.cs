@@ -153,78 +153,6 @@ public class RagService
             : Result<bool>.Failure("Chỉ Admin hoặc thủ thư đang dùng cho thư viện được đồng bộ RAG.");
     }
 
-    public async Task<Result<RagAskResultDto>> SuggestAcquisitionsAsync(
-        string role,
-        Guid? userId = null,
-        string? category = null,
-        CancellationToken ct = default)
-    {
-        if (!AiSettingsService.IsStaff(role))
-            return Result<RagAskResultDto>.Failure("Chỉ Thủ thư hoặc Admin xem gợi ý nhập sách.");
-
-        var settings = await _settings.GetEntityAsync(ct);
-        if (!settings.LibrarianAiEnabled)
-            return Result<RagAskResultDto>.Failure("Gợi ý nhập sách AI đang tắt.");
-
-        var trimmedCat = category?.Trim();
-        if (!string.IsNullOrWhiteSpace(trimmedCat))
-        {
-            var credential = await _settings.ResolveForAskAsync(role, userId, ct);
-            if (!credential.IsSuccess)
-                return Result<RagAskResultDto>.Failure(credential.Error ?? "Chưa cấu hình nhà cung cấp AI.");
-
-            var catalogHits = await _documents.SearchCatalogAsync(trimmedCat, 50, ct);
-            var hitsToUse = catalogHits
-                .Where(h => h.Categories.Any(c => c.Equals(trimmedCat, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-
-            if (hitsToUse.Count == 0)
-            {
-                return Ok($"Thư viện hiện chưa có đầu sách nào thuộc danh mục \"{trimmedCat}\". Thủ thư có thể lập kế hoạch bổ sung các đầu sách mới cho danh mục này.", []);
-            }
-
-            var prompt = $"""
-            Dựa trên danh mục "{trimmedCat}" và các đầu sách hiện có thuộc danh mục này trong thư viện, hãy gợi ý và phân tích các quyển sách nổi bật nhất thuộc danh mục "{trimmedCat}".
-            Ưu tiên các tiêu chí: {await BuildAcquisitionHintAsync(settings, ct)}
-            Nêu rõ lý do và điểm nổi bật cho từng cuốn thuộc danh mục "{trimmedCat}". Không bịa ISBN.
-            """;
-
-            var listing = ExplainLocallyForCategory(trimmedCat, hitsToUse);
-            var answer = await ExplainWithAiAsync(credential.Data!, prompt, null, hitsToUse, listing, ct);
-            return Ok(string.IsNullOrWhiteSpace(answer) ? listing : answer.Trim(), hitsToUse.Select(MapSource).ToList());
-        }
-
-        var genericPrompt = $"""
-        Dựa trên sách và chính sách hiện có, hãy gợi ý các đầu sách thư viện đại học FPT HCMC nên bổ sung.
-        Ưu tiên các tiêu chí thủ thư đã bật: {await BuildAcquisitionHintAsync(settings, ct)}
-        Nêu lý do ngắn cho từng gợi ý. Không bịa ISBN.
-        """;
-
-        return await AskAsync(
-            genericPrompt,
-            role,
-            userId,
-            ct);
-    }
-
-    private static string ExplainLocallyForCategory(string categoryName, IReadOnlyList<RagSearchHit> books)
-    {
-        var availableBooks = books.Count(book => book.AvailableCopies > 0);
-        var availableCopies = books.Sum(book => Math.Max(0, book.AvailableCopies));
-        var builder = new StringBuilder();
-        builder.Append($"Tìm thấy {books.Count} đầu sách nổi bật thuộc danh mục \"{categoryName}\". ");
-        builder.Append($"Có {availableBooks} đầu sách còn bản có thể mượn, tổng cộng {availableCopies} bản. ");
-        builder.Append("Các đầu sách tiêu biểu: ");
-        foreach (var book in books.Take(5))
-        {
-            builder.Append(book.Title);
-            if (!string.IsNullOrWhiteSpace(book.Author))
-                builder.Append(" · ").Append(book.Author);
-            builder.Append(". ");
-        }
-        return builder.ToString().Trim();
-    }
-
     private async Task<(IReadOnlyList<RagSearchHit> Hits, bool Exact)> RetrieveAsync(
         AiRuntimeCredential cred,
         string query,
@@ -358,13 +286,14 @@ public class RagService
         string? conversationContext,
         IReadOnlyList<RagSearchHit> hits,
         string listing,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool? forcePolicyQuestion = null)
     {
         try
         {
             using var generateCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             generateCts.CancelAfter(TimeSpan.FromSeconds(6));
-            var policyQuestion = SearchTopicGuard.IsPolicyQuestion(query);
+            var policyQuestion = forcePolicyQuestion ?? SearchTopicGuard.IsPolicyQuestion(query);
             var context = BuildContext(hits, conversationContext);
             var prompt = $"""
                 Bạn là trợ lý thư viện SmartLibrary của FPT University TP. Hồ Chí Minh.
@@ -389,37 +318,6 @@ public class RagService
         {
             await NotifyCredentialAsync(cred.OwnerUserId, ex.Message, ct);
             return listing;
-        }
-    }
-
-    private async Task<string> BuildAcquisitionHintAsync(AiSetting settings, CancellationToken ct)
-    {
-        var flags = AiSettingsService.ReadCriteria(settings);
-        try
-        {
-            var signals = await _workspace.GetSignalsAsync(30, ct);
-            var parts = new List<string>();
-            if (flags.UseMajor && signals.MajorCount > 0)
-                parts.Add($"chuyên ngành {string.Join(", ", signals.MajorSamples)}");
-            if (flags.UseCategory && signals.CategoryCount > 0)
-                parts.Add($"thể loại {string.Join(", ", signals.CategorySamples)}");
-            if (flags.UseHistory && signals.BorrowCount > 0)
-                parts.Add($"lịch sử mượn ({signals.BorrowCount} lượt)");
-            if (flags.UseReviews && signals.ReviewCount > 0)
-                parts.Add($"đánh giá bạn đọc ({signals.ReviewCount} lượt)");
-            if (flags.UseGoals && signals.PreferenceCount > 0)
-                parts.Add($"sở thích đọc đã lưu ({signals.PreferenceCount} hồ sơ)");
-            if (parts.Count == 0)
-                return "Không có tiêu chí nào được bật.";
-
-            var popular = signals.TopBorrowed.Count == 0
-                ? string.Empty
-                : " Sách đang được mượn nhiều: " + string.Join(", ", signals.TopBorrowed.Select(item => item.Title));
-            return string.Join("; ", parts) + "." + popular;
-        }
-        catch (Exception)
-        {
-            return "Chưa đọc được thống kê lưu thông, chỉ dùng kho RAG.";
         }
     }
 
@@ -589,25 +487,26 @@ public class RagService
         if (foldedQuery.Contains("mat sach", StringComparison.Ordinal)
             || foldedQuery.Contains("lost book", StringComparison.Ordinal))
         {
-            var amount = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
-            return amount is null
-                ? $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp mất sách. Vui lòng liên hệ Thủ thư để được xác nhận."
-                : $"Mất sách: mức bồi thường là {amount} đồng/cuốn theo chính sách {citation}.";
+            var factor = ReadPolicyFactor(parameters, "lost_book_compensation_factor");
+            return factor is null
+                ? $"Chính sách {citation} chưa ghi hệ số bồi thường mất sách. Tiền bồi thường được tính theo mệnh giá sách nhân hệ số; vui lòng liên hệ Thủ thư để xác nhận hệ số áp dụng."
+                : $"Mất sách: tiền bồi thường = mệnh giá sách × hệ số {factor} theo chính sách {citation}.";
         }
 
         if (foldedQuery.Contains("hu hong", StringComparison.Ordinal)
             || foldedQuery.Contains("sach hong", StringComparison.Ordinal)
             || foldedQuery.Contains("damaged", StringComparison.Ordinal))
         {
-            var lightDamage = ReadPolicyAmount(parameters, "damage_fee", "damaged_book_fee");
-            var severeDamage = ReadPolicyAmount(parameters, "lost_book_fee", "lost_fee");
-            if (lightDamage is not null && severeDamage is not null)
-                return $"Theo chính sách {citation}: hư hỏng nhẹ là {lightDamage} đồng/cuốn; hư hỏng nặng hoặc mất sách là {severeDamage} đồng/cuốn.";
-            if (lightDamage is not null)
-                return $"Mức bồi thường hư hỏng sách theo chính sách {citation} là {lightDamage} đồng/cuốn. Vui lòng liên hệ Thủ thư nếu sách hư hỏng nặng.";
-            if (severeDamage is not null)
-                return $"Mức bồi thường hư hỏng nặng hoặc mất sách theo chính sách {citation} là {severeDamage} đồng/cuốn.";
-            return $"Chính sách {citation} hiện chưa ghi mức tiền cụ thể cho trường hợp sách hư hỏng. Vui lòng liên hệ Thủ thư để được xác nhận.";
+            var lightDamage = ReadPolicyFactor(parameters, "light_damage_compensation_factor");
+            var severeDamage = ReadPolicyFactor(parameters, "severe_damage_compensation_factor");
+            var lostBook = ReadPolicyFactor(parameters, "lost_book_compensation_factor");
+            if (foldedQuery.Contains("nhe", StringComparison.Ordinal) && lightDamage is not null)
+                return $"Bồi thường hư hỏng nhẹ theo chính sách {citation} = mệnh giá sách × {lightDamage}.";
+            if (foldedQuery.Contains("nang", StringComparison.Ordinal) && severeDamage is not null)
+                return $"Bồi thường hư hỏng nặng theo chính sách {citation} = mệnh giá sách × {severeDamage}.";
+            if (lightDamage is not null && severeDamage is not null && lostBook is not null)
+                return $"Theo chính sách {citation}: hư nhẹ = mệnh giá × {lightDamage}; hư nặng = mệnh giá × {severeDamage}; mất sách = mệnh giá × {lostBook}.";
+            return $"Chính sách {citation} cần Admin cấu hình riêng hệ số hư nhẹ, hư nặng và mất sách. Mỗi khoản bồi thường bằng mệnh giá sách nhân hệ số tương ứng.";
         }
 
         if (foldedQuery.Contains("qua han", StringComparison.Ordinal)
@@ -700,6 +599,7 @@ public class RagService
         var canonicalKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "lost_book_fee", "lost_fee", "damage_fee", "damaged_book_fee", "overdue_fee_per_day",
+            "light_damage_compensation_factor", "severe_damage_compensation_factor", "lost_book_compensation_factor",
             "allow_reservation", "pickup_deadline_hours", "hold_hours",
             "max_books", "max_books_student", "max_books_lecturer", "max_days", "max_days_vi",
             "max_days_foreign", "max_days_en", "max_renewals", "renewal_days", "renewal_days_vi",
@@ -720,13 +620,17 @@ public class RagService
         if ((folded.Contains("mat sach", StringComparison.Ordinal)
                 || folded.Contains("sach mat", StringComparison.Ordinal)
                 || folded.Contains("lost book", StringComparison.Ordinal))
-            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
-            return "lost_book_fee";
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)
+                || folded.Contains("he so", StringComparison.Ordinal)))
+            return "lost_book_compensation_factor";
         if ((folded.Contains("hu hong nang", StringComparison.Ordinal)
                 || folded.Contains("hu hong nhe", StringComparison.Ordinal)
                 || folded.Contains("damaged", StringComparison.Ordinal))
-            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)))
-            return folded.Contains("nang", StringComparison.Ordinal) ? "lost_book_fee" : "damage_fee";
+            && (folded.Contains("phi", StringComparison.Ordinal) || folded.Contains("fee", StringComparison.Ordinal)
+                || folded.Contains("he so", StringComparison.Ordinal)))
+            return folded.Contains("nang", StringComparison.Ordinal)
+                ? "severe_damage_compensation_factor"
+                : "light_damage_compensation_factor";
         if ((folded.Contains("qua han", StringComparison.Ordinal)
                 || folded.Contains("tra muon", StringComparison.Ordinal)
                 || folded.Contains("overdue", StringComparison.Ordinal))
@@ -757,6 +661,14 @@ public class RagService
                 return amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
         }
 
+        return null;
+    }
+
+    private static string? ReadPolicyFactor(IReadOnlyDictionary<string, string> parameters, string key)
+    {
+        if (parameters.TryGetValue(key, out var raw)
+            && decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var factor))
+            return factor.ToString("0.##", CultureInfo.InvariantCulture);
         return null;
     }
 

@@ -70,13 +70,16 @@ public interface ICirculationRepository
     Task<IReadOnlyList<CirculationReservationDto>> GetReservationsForReaderAsync(Guid readerId, CancellationToken ct);
     Task<Reservation?> GetTrackedReservationAsync(Guid id, CancellationToken ct);
     Task<bool> HasOpenReservationAsync(Guid readerId, Guid bookId, CancellationToken ct);
+    Task<int> CountOpenReservationsForReaderAsync(Guid readerId, CancellationToken ct);
     Task<bool> HasOtherReservationAsync(Guid bookId, Guid readerId, CancellationToken ct);
     Task<Reservation?> FindOpenReservationAsync(Guid readerId, Guid bookId, CancellationToken ct);
     Task AddReservationAsync(Reservation reservation, CancellationToken ct);
     Task<IReadOnlyList<ExpiredReservationDto>> ExpireReadyReservationsAsync(CancellationToken ct);
+    Task<IReadOnlyList<ExpiringReservationReminderDto>> ClaimExpiringReadyReservationsAsync(DateTime remindBeforeUtc, CancellationToken ct);
     Task<Reservation?> ReadyNextReservationAsync(Guid bookId, int pickupHours, CancellationToken ct);
     Task<int> CountReadyReservationsAsync(Guid bookId, Guid exceptReaderId, CancellationToken ct);
     Task<int> CountAvailableCopiesAsync(Guid bookId, CancellationToken ct);
+    Task<int> CountTotalCopiesAsync(Guid bookId, CancellationToken ct);
     Task<IReadOnlyList<CirculationActivityDto>> GetRecentActivityAsync(CancellationToken ct);
     Task<IReadOnlyList<CirculationCopyIssueDto>> GetCopyIssuesAsync(CancellationToken ct);
     Task<CirculationSettings> GetSettingsAsync(CancellationToken ct);

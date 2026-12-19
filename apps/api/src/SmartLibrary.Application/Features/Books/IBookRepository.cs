@@ -15,5 +15,6 @@ public interface IBookRepository : IRepository<Book>
     Task<Book?> GetWithDetailsAsync(Guid id, CancellationToken ct = default);
     Task<Book?> GetDeletedWithDetailsAsync(Guid id, CancellationToken ct = default);
     Task<int> GetNextCopyNumberAsync(Guid bookId, string bookCode, CancellationToken ct = default);
-    Task<(int TotalCopies, int AvailableCopies)> GetCopyAvailabilityAsync(Guid bookId, CancellationToken ct = default);
+    Task<(int TotalCopies, int AvailableCopies, int BorrowedCopies, int InWarehouseCopies)> GetCopyAvailabilityAsync(Guid bookId, CancellationToken ct = default);
+    Task<Dictionary<Guid, List<string>>> GetShelfLocationsAsync(List<Guid> bookIds, CancellationToken ct = default);
 }

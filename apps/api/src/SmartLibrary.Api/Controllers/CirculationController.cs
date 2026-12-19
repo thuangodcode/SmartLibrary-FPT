@@ -342,10 +342,23 @@ public class CirculationController : ControllerBase
             : BadRequest(ApiResponse<object>.Fail(result.Error!));
     }
 
-    [HttpPost("reservations/{id:guid}/cancel")]
-    public async Task<IActionResult> CancelReservation(Guid id, CancellationToken ct)
+    [HttpPost("reservations/{id:guid}/approve")]
+    public async Task<IActionResult> ApproveReservation(Guid id, CancellationToken ct)
     {
-        var result = await _circulation.CancelReservationAsync(id, CirculationService.ReadUserId(User), byLibrarian: true, ct);
+        var result = await _circulation.ApproveReservationAsync(id, CirculationService.ReadUserId(User), ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<CirculationReservationDto>.Ok(result.Data!, new { message = "Đã duyệt yêu cầu đặt trước và đưa vào hàng đợi." }))
+            : BadRequest(ApiResponse<object>.Fail(result.Error!));
+    }
+
+    [HttpPost("reservations/{id:guid}/cancel")]
+    public async Task<IActionResult> CancelReservation(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CancelReservationRequest? request,
+        CancellationToken ct)
+    {
+        var result = await _circulation.CancelReservationAsync(
+            id, CirculationService.ReadUserId(User), byLibrarian: true, ct, request?.Reason);
         return result.IsSuccess
             ? Ok(ApiResponse<bool>.Ok(true, new { message = "Đã hủy đặt trước." }))
             : BadRequest(ApiResponse<object>.Fail(result.Error!));

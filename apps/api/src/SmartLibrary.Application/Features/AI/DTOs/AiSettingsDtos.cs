@@ -162,6 +162,8 @@ public class AiBookSuggestionDto
     public string? Reason { get; set; }
     public int AvailableCopies { get; set; }
     public int TotalCopies { get; set; }
+    public decimal AverageRating { get; set; }
+    public int ReviewCount { get; set; }
     public IReadOnlyList<string> Categories { get; set; } = Array.Empty<string>();
 }
 
@@ -220,4 +222,3 @@ public class AiOverdueRiskItemDto
     public string Risk { get; set; } = "trung bình";
 }
 
-public sealed record AcquisitionSuggestionsRequest(string? Category);

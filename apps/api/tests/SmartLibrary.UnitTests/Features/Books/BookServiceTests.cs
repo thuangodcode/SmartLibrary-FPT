@@ -25,6 +25,9 @@ public class BookServiceTests
     public BookServiceTests()
     {
         _bookRepositoryMock = new Mock<IBookRepository>();
+        _bookRepositoryMock
+            .Setup(repo => repo.GetShelfLocationsAsync(It.IsAny<List<Guid>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<Guid, List<string>>());
         _unitOfWorkMock = new Mock<IUnitOfWork>();
 
         var mapperConfig = new MapperConfiguration(

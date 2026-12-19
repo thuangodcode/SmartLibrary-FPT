@@ -4,6 +4,26 @@ public class RagAskRequest
 {
     public string Question { get; set; } = string.Empty;
     public string? ConversationContext { get; set; }
+    public string? Topic { get; set; }
+}
+
+public sealed class LibrarianBookSearchHistoryItemDto
+{
+    public Guid Id { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public string ReaderName { get; set; } = string.Empty;
+    public string? ReaderCode { get; set; }
+    public string Question { get; set; } = string.Empty;
+    public string Answer { get; set; } = string.Empty;
+    public IReadOnlyList<RagSourceDto> Sources { get; set; } = [];
+}
+
+public sealed class LibrarianBookSearchHistoryPageDto
+{
+    public IReadOnlyList<LibrarianBookSearchHistoryItemDto> Items { get; set; } = [];
+    public int Total { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
 }
 
 public class RagSourceDto

@@ -92,3 +92,7 @@ TestResults/
 
 # Local handoff (updated in place, not published)
 /project_understanding.md
+
+
+#Ignore cursor AI rules
+.cursor\rules\codacy.mdc

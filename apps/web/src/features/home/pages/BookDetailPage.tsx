@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Globe2, MapPin, MessageSquareText, Star, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowRight, BookOpen, CalendarDays, CheckCircle2, Clock3, Globe2, MapPin, MessageSquareText, Star, UserRound, X } from 'lucide-react';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
 import { useToast } from '../../../components/ui/useToast';
@@ -10,7 +10,7 @@ import { BookCover } from '../components/BookCover';
 import FavoriteBookButton from '../components/FavoriteBookButton';
 import HomeFooter from '../components/HomeFooter';
 import HomeNavbar from '../components/HomeNavbar';
-import { useBookAvailability, useBookReviews, useHomeBook, type BookReview } from '../hooks/useHomeData';
+import { useBookAvailability, useBookReviews, useHomeBook, useMyActiveLoans, type BookAvailability, type BookReview } from '../hooks/useHomeData';
 import './HomePage.css';
 import './BookDetailPage.css';
 import '../components/FavoriteBookButton.css';
@@ -32,13 +32,37 @@ interface PickupSlot {
   pickupAt: string;
   remainingCapacity: number;
   capacity: number;
+  sessionKey: string;
+}
+
+interface PickupSession {
+  key: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+}
+
+interface PickupSchedule {
+  daysAhead: number;
+  sessions: PickupSession[];
+  slots: PickupSlot[];
 }
 
 interface MyBookReservation {
   id: string;
   bookId: string;
   status: string;
+  queuePosition?: number | null;
+  missCount?: number;
   expiresAt: string | null;
+  cancelReason?: string | null;
+}
+
+interface ReservationSummary {
+  openCount: number;
+  maxOpen: number;
+  holdHours: number;
+  blockedUntil?: string | null;
 }
 
 const pickupLocalDate = (pickupAt: string) => {
@@ -47,9 +71,115 @@ const pickupLocalDate = (pickupAt: string) => {
   return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}-${parts.find((part) => part.type === 'day')?.value}`;
 };
 
-const pickupLocalHour = (pickupAt: string) => Number(new Intl.DateTimeFormat('en-US', {
-  timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', hourCycle: 'h23',
-}).format(new Date(pickupAt)));
+function getReservationButtonLabel(params: {
+  isMutating: boolean;
+  hasPendingApproval: boolean;
+  hasPending: boolean;
+  queuePosition?: number | null;
+  isBlocked: boolean;
+  reachedLimit: boolean;
+  summary?: ReservationSummary | null;
+}): string {
+  if (params.isMutating) return 'Đang đặt trước…';
+  if (params.hasPendingApproval) return 'Đã gửi · chờ thủ thư duyệt';
+  if (params.hasPending) {
+    return params.queuePosition ? `Đang chờ · Vị trí #${params.queuePosition}` : 'Đã đặt trước · đang chờ';
+  }
+  if (params.isBlocked) return 'Đang tạm khóa đặt trước';
+  if (params.reachedLimit && params.summary) {
+    return `Đã đạt giới hạn (${params.summary.openCount}/${params.summary.maxOpen})`;
+  }
+  if (params.summary) {
+    return `Đặt trước sách (${params.summary.openCount}/${params.summary.maxOpen})`;
+  }
+  return 'Đặt trước sách';
+}
+
+function getUnavailableBookStatusLabel(availability?: BookAvailability): string {
+  if (!availability || availability.totalCopies <= 0) {
+    return 'Chưa có sách trong thư viện · Bạn có thể đặt trước (chờ thủ thư duyệt)';
+  }
+  const { totalCopies, borrowedCopies = 0, inWarehouseCopies = 0, reservedCopies = 0 } = availability;
+  if (inWarehouseCopies > 0 && borrowedCopies === 0 && reservedCopies === 0) {
+    return `Đang ở kho, chưa lên kệ · ${totalCopies} cuốn trong thư viện`;
+  }
+  if (reservedCopies > 0) {
+    return `Đang giữ cho người đặt trước · ${totalCopies} cuốn trong thư viện`;
+  }
+  if (borrowedCopies > 0) {
+    return `Đang được mượn · ${totalCopies} cuốn trong thư viện`;
+  }
+  if (inWarehouseCopies > 0) {
+    return `Đang ở kho, chưa lên kệ · ${totalCopies} cuốn trong thư viện`;
+  }
+  return `Hiện chưa có sách sẵn sàng · ${totalCopies} cuốn trong thư viện`;
+}
+
+function BookReservationStatusNotes({
+  reservation,
+  summary,
+  isBlocked,
+}: {
+  reservation?: MyBookReservation;
+  summary?: ReservationSummary | null;
+  isBlocked: boolean;
+}) {
+  const status = reservation?.status.toLowerCase();
+  return (
+    <>
+      {status === 'pending_approval' && (
+        <div className="book-detail-reservation-banner is-approval" role="status">
+          <Clock3 size={18} className="book-detail-reservation-banner__icon" aria-hidden="true" />
+          <div className="book-detail-reservation-banner__content">
+            <strong>Đang chờ thủ thư duyệt đặt trước</strong>
+            <p>Thời hạn 48 giờ giữ sách sẽ chỉ bắt đầu tính khi sách đã sẵn sàng.</p>
+          </div>
+        </div>
+      )}
+      {status === 'pending' && (
+        <div className="book-detail-reservation-banner is-pending" role="status">
+          <Clock3 size={18} className="book-detail-reservation-banner__icon" aria-hidden="true" />
+          <div className="book-detail-reservation-banner__content">
+            <strong>
+              {reservation?.queuePosition
+                ? `Đã đặt trước · Vị trí #${reservation.queuePosition} trong hàng đợi`
+                : 'Đã đặt trước · Đang trong hàng đợi'}
+            </strong>
+            <p>Khi sách sẵn sàng, bạn sẽ có 48 giờ để đến thư viện nhận sách.</p>
+            {(reservation?.missCount ?? 0) === 1 && (
+              <p className="book-detail-reservation-banner__warn">
+                Lưu ý: Bạn đã lỡ lượt 1 lần — nếu bỏ lỡ lần 2 yêu cầu sẽ tự động hủy và tạm khóa đặt trước 7 ngày.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {status === 'ready' && reservation?.expiresAt && (
+        <div className="book-detail-reservation-banner is-ready" role="status">
+          <CheckCircle2 size={18} className="book-detail-reservation-banner__icon" aria-hidden="true" />
+          <div className="book-detail-reservation-banner__content">
+            <strong>Sách đã sẵn sàng để nhận</strong>
+            <p>
+              Bản sao đang được giữ riêng cho bạn trong 48 giờ đến{' '}
+              {new Date(reservation.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}. Nếu không thể nhận, hãy bấm “Từ chối nhận sách” để chuyển lượt ngay cho người tiếp theo.
+            </p>
+          </div>
+        </div>
+      )}
+      {isBlocked && summary?.blockedUntil && (
+        <div className="book-detail-reservation-banner is-blocked" role="alert">
+          <AlertTriangle size={18} className="book-detail-reservation-banner__icon" aria-hidden="true" />
+          <div className="book-detail-reservation-banner__content">
+            <strong>Quyền đặt trước đang bị tạm khóa</strong>
+            <p>
+              Tạm khóa đến {new Date(summary.blockedUntil).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })} do không nhận sách đặt trước 2 lần. Bạn vẫn có thể mượn sách trực tiếp khi có bản sao trên kệ.
+            </p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 const BookDetailPage = () => {
   const { bookId = '' } = useParams<{ bookId: string }>();
@@ -62,6 +192,9 @@ const BookDetailPage = () => {
   const isReader = user?.role === 'Reader';
   const bookQuery = useHomeBook(bookId);
   const availabilityQuery = useBookAvailability(bookId);
+  const { data: myActiveLoans = [] } = useMyActiveLoans();
+  const myActiveLoanForBook = myActiveLoans.find((loan) => loan.bookId === bookId);
+  const hasActiveLoanForBook = Boolean(myActiveLoanForBook);
   const reviewsQuery = useBookReviews(bookId, accessToken);
   const reservationQuery = useQuery({
     queryKey: ['my-book-reservations', accessToken],
@@ -79,8 +212,26 @@ const BookDetailPage = () => {
       return result.data;
     },
   });
+  const reservationSummaryQuery = useQuery({
+    queryKey: ['my-reservation-summary', accessToken],
+    enabled: isReader && Boolean(accessToken),
+    staleTime: 15_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/reservations/summary`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      });
+      const result = await parseApiResponse<ApiEnvelope<ReservationSummary>>(response);
+      if (!response.ok || !result?.success || !result.data) {
+        return null;
+      }
+      return result.data;
+    },
+  });
   const [draft, setDraft] = useState<ReviewDraft>({ reviewId: '', rating: 5, comment: '' });
   const [pickupSlots, setPickupSlots] = useState<PickupSlot[]>([]);
+  const [pickupSessions, setPickupSessions] = useState<PickupSession[]>([]);
+  const [pickupDaysAhead, setPickupDaysAhead] = useState(2);
   const [pickupSlotsVersion, setPickupSlotsVersion] = useState(0);
   const [selectedPickupAt, setSelectedPickupAt] = useState('');
   const [pickupModalOpen, setPickupModalOpen] = useState(false);
@@ -97,9 +248,19 @@ const BookDetailPage = () => {
   const averageRating = reviews.length
     ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length
     : book?.averageRating ?? 0;
-  const myReservation = reservationQuery.data?.find((item) => item.bookId === bookId);
+  const myReservation = reservationQuery.data?.find(
+    (item) => item.bookId === bookId && ['pending_approval', 'pending', 'ready'].includes(item.status.toLowerCase()),
+  );
+  const hasPendingApprovalReservation = myReservation?.status.toLowerCase() === 'pending_approval';
   const hasPendingReservation = myReservation?.status.toLowerCase() === 'pending';
   const hasReadyReservation = myReservation?.status.toLowerCase() === 'ready';
+  const reservationSummary = reservationSummaryQuery.data;
+  const isReservationBlocked = Boolean(
+    reservationSummary?.blockedUntil && new Date(reservationSummary.blockedUntil).getTime() > Date.now(),
+  );
+  const hasReachedReservationLimit = Boolean(
+    reservationSummary && reservationSummary.openCount >= reservationSummary.maxOpen,
+  );
   const pickupDates = Array.from(new Set(pickupSlots.map((slot) => pickupLocalDate(slot.pickupAt))));
   const selectedPickupDate = selectedPickupAt ? pickupLocalDate(selectedPickupAt) : '';
 
@@ -120,6 +281,7 @@ const BookDetailPage = () => {
     const handleReservationReady = (event: Event) => {
       const payload = (event as CustomEvent<{ bookId?: string }>).detail;
       if (payload?.bookId !== bookId) return;
+      setPickupSlotsVersion((version) => version + 1);
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
         queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] }),
@@ -135,19 +297,23 @@ const BookDetailPage = () => {
     const loadPickupSlots = async () => {
       setLoadingPickupSlots(true);
       setPickupSlotsError(null);
+      setPickupSlots([]);
+      setSelectedPickupAt('');
       try {
         const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/pickup-slots`, {
           headers: { Authorization: ['Bearer', accessToken].join(' ') },
           signal: controller.signal,
         });
-        const result = await parseApiResponse<ApiEnvelope<PickupSlot[]>>(response);
-        if (!response.ok || !result?.success || !Array.isArray(result.data)) {
+        const result = await parseApiResponse<ApiEnvelope<PickupSchedule>>(response);
+        if (!response.ok || !result?.success || !Array.isArray(result.data?.slots) || !Array.isArray(result.data?.sessions)) {
           throw new Error(result?.error || 'Không tải được lịch nhận sách.');
         }
-        setPickupSlots(result.data);
-        setSelectedPickupAt((current) => result.data?.some((slot) => slot.pickupAt === current)
+        setPickupSlots(result.data.slots);
+        setPickupSessions(result.data.sessions);
+        setPickupDaysAhead(result.data.daysAhead);
+        setSelectedPickupAt((current) => result.data?.slots.some((slot) => slot.pickupAt === current)
           ? current
-          : result.data?.[0]?.pickupAt ?? '');
+          : result.data?.slots[0]?.pickupAt ?? '');
       } catch (caught) {
         if (!controller.signal.aborted) {
           setPickupSlotsError(caught instanceof Error ? caught.message : 'Không tải được lịch nhận sách.');
@@ -198,7 +364,9 @@ const BookDetailPage = () => {
     onSuccess: async () => {
       setBorrowSuccessOpen(true);
       await queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] });
+      await queryClient.invalidateQueries({ queryKey: ['my-active-loans', accessToken] });
       await queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] });
+      await queryClient.invalidateQueries({ queryKey: ['my-reservation-summary', accessToken] });
       setPickupSlotsVersion((v) => v + 1);
     },
     onError: (error) => showToast({ type: 'error', title: 'Không thể mượn sách', message: error.message }),
@@ -224,9 +392,41 @@ const BookDetailPage = () => {
         title: 'Đã đặt trước sách',
         message: result.meta?.message || 'Bạn sẽ nhận thông báo khi có bản sao sẵn sàng.',
       });
-      await queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
+        queryClient.invalidateQueries({ queryKey: ['my-reservation-summary', accessToken] }),
+      ]);
     },
     onError: (error) => showToast({ type: 'error', title: 'Không thể đặt trước sách', message: error.message }),
+  });
+
+  const declineReservationMutation = useMutation({
+    mutationFn: async (reservationId: string) => {
+      if (!accessToken) throw new Error('Vui lòng đăng nhập bằng tài khoản độc giả.');
+      const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/reservations/${encodeURIComponent(reservationId)}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ reason: 'Độc giả chủ động từ chối nhận sách đặt trước.' }),
+      });
+      const result = await parseApiResponse<ApiEnvelope<unknown>>(response);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error || `Không thể từ chối nhận sách (HTTP ${response.status}).`);
+      }
+      return result;
+    },
+    onSuccess: async () => {
+      showToast({
+        type: 'success',
+        title: 'Đã từ chối nhận sách',
+        message: 'Quyền ưu tiên nhận sách đã được chuyển ngay cho sinh viên tiếp theo.',
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['my-book-reservations', accessToken] }),
+        queryClient.invalidateQueries({ queryKey: ['my-reservation-summary', accessToken] }),
+        queryClient.invalidateQueries({ queryKey: ['public-book-availability', bookId] }),
+      ]);
+    },
+    onError: (error) => showToast({ type: 'error', title: 'Không thể xử lý yêu cầu', message: error.message }),
   });
 
   const reviewMutation = useMutation({
@@ -353,63 +553,101 @@ const BookDetailPage = () => {
                 <span>Đang kiểm tra bản sao…</span>
               ) : availabilityQuery.isError ? (
                 <span className="is-unavailable">Không kiểm tra được trạng thái bản sao. {availabilityQuery.error.message}</span>
+              ) : hasActiveLoanForBook ? (
+                <span className="is-available">
+                  <CheckCircle2 size={17} />
+                  {myActiveLoanForBook?.status.toLowerCase() === 'pending' || myActiveLoanForBook?.status.toLowerCase() === 'approved'
+                    ? ' Bạn đã gửi yêu cầu mượn cuốn sách này'
+                    : ' Bạn đang mượn cuốn sách này'}
+                </span>
               ) : availabilityQuery.data?.canBorrow ? (
                 <span className="is-available"><CheckCircle2 size={17} /> Sẵn sàng cho mượn · {availabilityQuery.data.availableCopies} bản</span>
               ) : hasReadyReservation ? (
                 <span className="is-available"><CheckCircle2 size={17} /> Bản sao đã sẵn sàng cho bạn</span>
               ) : (
-                <span className="is-unavailable">Hiện không có bản sao sẵn sàng · {availabilityQuery.data?.totalCopies ?? 0} bản trong thư viện</span>
+                <span className="is-unavailable">{getUnavailableBookStatusLabel(availabilityQuery.data)}</span>
               )}
             </div>
 
             {isReader ? (
               <>
                 <FavoriteBookButton bookId={book.id} title={book.title} variant="detail" />
-                {(availabilityQuery.data?.canBorrow || hasReadyReservation) && (
+                {!hasActiveLoanForBook && (availabilityQuery.data?.canBorrow || hasReadyReservation) && (
                   <>
                     <label className="book-detail-pickup-label">Ngày đến nhận sách</label>
                     <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupModalOpen(true)} disabled={loadingPickupSlots || pickupSlots.length === 0}>
                       <CalendarDays size={18} />
-                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${pickupLocalHour(selectedPickupAt) < 12 ? 'Buổi sáng (08:00–12:00)' : 'Buổi chiều (13:00–17:00)'}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
+                      <span>{selectedPickupAt ? `${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(selectedPickupAt))} · ${(() => { const session = pickupSessions.find((item) => item.key === pickupSlots.find((slot) => slot.pickupAt === selectedPickupAt)?.sessionKey); return session ? `${session.name} (${session.startTime}–${session.endTime})` : ''; })()}` : loadingPickupSlots ? 'Đang tải ngày nhận…' : 'Chọn ngày và buổi nhận'}</span>
                       <ArrowRight size={17} />
                     </button>
-                    {pickupSlotsError && <p className="book-detail-pickup-error" role="alert">{pickupSlotsError}</p>}
-                    <p className="book-detail-pickup-note">Thời gian nhận sách: 08:00–12:00 và 13:00–17:00 · Có thể đặt lịch nhận trong tối đa 2 ngày tới. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
+                    {pickupSlotsError && <div className="book-detail-pickup-error" role="alert">
+                      <p>Không tải được lịch nhận sách. Vui lòng thử lại.</p>
+                      <button type="button" className="book-detail-pickup-trigger" onClick={() => setPickupSlotsVersion((version) => version + 1)}>Tải lại lịch nhận</button>
+                    </div>}
+                    <p className="book-detail-pickup-note">Có thể đặt lịch nhận trước tối đa {pickupDaysAhead} ngày. Thời gian từng buổi do thư viện cấu hình. Nếu không đến nhận trong vòng 30 phút sau khi kết thúc buổi đã chọn, yêu cầu sẽ tự hủy.</p>
                   </>
                 )}
                 <div className="book-detail-circulation-actions">
-                  <button
-                    type="button"
-                    className={`book-detail-borrow${!availabilityQuery.data?.canBorrow && !hasReadyReservation ? ' is-unavailable' : ''}`}
-                    disabled={!availabilityQuery.data?.canBorrow && !hasReadyReservation
-                      || availabilityQuery.isPending
-                      || availabilityQuery.isError
-                      || borrowMutation.isPending
-                      || !selectedPickupAt}
-                    onClick={() => borrowMutation.mutate(selectedPickupAt)}
-                  >
-                    {borrowMutation.isPending ? 'Đang gửi yêu cầu…' : 'Mượn sách'}
-                  </button>
-                  {!availabilityQuery.data?.canBorrow && (
+                  {!hasActiveLoanForBook && (availabilityQuery.data?.canBorrow || hasReadyReservation) && (
+                    <button
+                      type="button"
+                      className="book-detail-borrow"
+                      disabled={
+                        availabilityQuery.isPending
+                        || availabilityQuery.isError
+                        || borrowMutation.isPending
+                        || !selectedPickupAt
+                      }
+                      onClick={() => borrowMutation.mutate(selectedPickupAt)}
+                    >
+                      {borrowMutation.isPending ? 'Đang gửi yêu cầu…' : 'Mượn sách'}
+                    </button>
+                  )}
+                  {!availabilityQuery.data?.canBorrow
+                    && !hasReadyReservation
+                    && !hasPendingApprovalReservation
+                    && !hasPendingReservation
+                    && !hasActiveLoanForBook
+                    && !availabilityQuery.isPending
+                    && !availabilityQuery.isError && (
                     <button
                       type="button"
                       className="book-detail-reserve"
-                      disabled={hasPendingReservation || hasReadyReservation || availabilityQuery.isPending || availabilityQuery.isError || reservationMutation.isPending || reservationQuery.isPending}
+                      disabled={
+                        isReservationBlocked
+                        || hasReachedReservationLimit
+                        || reservationMutation.isPending
+                        || reservationQuery.isPending
+                      }
                       onClick={() => reservationMutation.mutate()}
                     >
-                      {reservationMutation.isPending
-                        ? 'Đang đặt trước…'
-                        : hasPendingReservation
-                          ? 'Đã đặt trước · đang chờ'
-                          : hasReadyReservation
-                            ? 'Đã sẵn sàng · hãy mượn'
-                            : 'Đặt trước sách'}
+                      {getReservationButtonLabel({
+                        isMutating: reservationMutation.isPending,
+                        hasPendingApproval: hasPendingApprovalReservation,
+                        hasPending: hasPendingReservation,
+                        queuePosition: myReservation?.queuePosition,
+                        isBlocked: isReservationBlocked,
+                        reachedLimit: hasReachedReservationLimit,
+                        summary: reservationSummary,
+                      })}
+                    </button>
+                  )}
+                  {hasReadyReservation && myReservation && !hasActiveLoanForBook && (
+                    <button
+                      type="button"
+                      className="book-detail-reserve"
+                      disabled={declineReservationMutation.isPending}
+                      onClick={() => declineReservationMutation.mutate(myReservation.id)}
+                    >
+                      {declineReservationMutation.isPending ? 'Đang chuyển lượt…' : 'Từ chối nhận sách'}
                     </button>
                   )}
                 </div>
-                {hasReadyReservation && myReservation?.expiresAt && (
-                  <p className="book-detail-pickup-note">Bản sao đang được giữ cho bạn đến {new Date(myReservation.expiresAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}.</p>
-                )}
+                <BookReservationStatusNotes
+                  reservation={myReservation}
+                  summary={reservationSummary}
+                  isBlocked={isReservationBlocked}
+                />
                 {reservationQuery.isError && <p className="book-detail-pickup-error" role="alert">{reservationQuery.error.message}</p>}
               </>
             ) : user ? (
@@ -562,17 +800,15 @@ const BookDetailPage = () => {
             {selectedPickupDate && <>
               <p className="book-pickup-step">2. Chọn buổi nhận</p>
               <div className="book-pickup-session-grid">
-                {(['morning', 'afternoon'] as const).map((period) => {
+                {pickupSessions.map((session) => {
                   const slot = pickupSlots.find((item) => {
-                    const date = pickupLocalDate(item.pickupAt);
-                    const hour = pickupLocalHour(item.pickupAt);
-                    return date === selectedPickupDate && (period === 'morning' ? hour < 12 : hour >= 12);
+                    return pickupLocalDate(item.pickupAt) === selectedPickupDate && item.sessionKey === session.key;
                   });
                   const isAvailable = Boolean(slot && slot.remainingCapacity > 0);
                   const selected = selectedPickupAt === slot?.pickupAt;
-                  return <button type="button" key={period} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
-                    <strong>{period === 'morning' ? 'Buổi sáng' : 'Buổi chiều'}</strong>
-                    <span>{period === 'morning' ? '08:00–12:00' : '13:00–17:00'}</span>
+                  return <button type="button" key={session.key} disabled={!isAvailable} className={`book-pickup-session${selected ? ' is-selected' : ''}`} onClick={() => isAvailable && slot && setSelectedPickupAt(slot.pickupAt)}>
+                    <strong>{session.name}</strong>
+                    <span>{session.startTime}–{session.endTime}</span>
                   </button>;
                 })}
               </div>

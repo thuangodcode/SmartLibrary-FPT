@@ -44,6 +44,9 @@ public class BookService
     {
         var pagedBooks = await _bookRepository.GetPagedAsync(page, pageSize, search, categoryId, sortByReviewCount, reviewCountAscending, ct, sortByBorrowCount, borrowCountAscending);
         var dtos = pagedBooks.Items.Select(ToBookDto).ToList();
+        var shelfLocations = await _bookRepository.GetShelfLocationsAsync(dtos.Select(dto => dto.Id).ToList(), ct);
+        foreach (var dto in dtos)
+            dto.CopyLocations = shelfLocations.TryGetValue(dto.Id, out var locations) ? locations : new List<string>();
         return new PagedResult<BookDto>(dtos, pagedBooks.TotalCount, pagedBooks.Page, pagedBooks.PageSize);
     }
 
@@ -61,8 +64,9 @@ public class BookService
         if (await _bookRepository.GetByIdAsync(id, ct) is null)
             return Result<BookAvailabilityDto>.Failure(Errors.NotFound);
 
-        var (total, available) = await _bookRepository.GetCopyAvailabilityAsync(id, ct);
-        return Result<BookAvailabilityDto>.Success(new BookAvailabilityDto(total, available, available > 0));
+        var (total, available, borrowed, inWarehouse) = await _bookRepository.GetCopyAvailabilityAsync(id, ct);
+        return Result<BookAvailabilityDto>.Success(
+            new BookAvailabilityDto(total, available, available > 0, borrowed, inWarehouse));
     }
 
     public async Task<Result<BookDto>> CreateAsync(CreateBookRequest request, CancellationToken ct = default)

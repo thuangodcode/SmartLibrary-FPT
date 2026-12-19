@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { API_BASE_URL } from '../../../config';
 import { parseApiResponse } from '../../../lib/api';
+import { useAuthStore } from '../../auth/store/useAuthStore';
 
 export interface HomeCategory {
   id: string;
@@ -50,6 +51,9 @@ export interface BookAvailability {
   totalCopies: number;
   availableCopies: number;
   canBorrow: boolean;
+  borrowedCopies?: number;
+  inWarehouseCopies?: number;
+  reservedCopies?: number;
 }
 
 interface ApiEnvelope<T> {
@@ -112,7 +116,8 @@ export function useHomeBooks(categoryId: string, search: string, page: number, e
         totalPages: result.meta?.totalPages ?? 1,
       };
     },
-    staleTime: 60_000,
+    staleTime: 5_000,
+    refetchInterval: 5_000,
     placeholderData: (previous) => previous,
   });
 }
@@ -158,6 +163,7 @@ export function useHomeBook(bookId: string) {
       const result = await getApiData<HomeBook>(response, 'Không tải được thông tin sách');
       return result.data;
     },
+    refetchInterval: 5_000,
   });
 }
 
@@ -170,7 +176,69 @@ export function useBookAvailability(bookId: string) {
       const result = await getApiData<BookAvailability>(response, 'Không tải được trạng thái bản sao');
       return result.data;
     },
-    refetchInterval: 30_000,
+    refetchInterval: 5_000,
+  });
+}
+
+export interface MyOpenReservation {
+  id: string;
+  bookId: string;
+  bookTitle?: string;
+  status: string;
+  expiresAt?: string | null;
+  queuePosition?: number | null;
+  missCount?: number;
+  cancelReason?: string | null;
+}
+
+export interface MyActiveLoan {
+  id: string;
+  bookId: string;
+  status: string;
+}
+
+const OPEN_LOAN_STATUSES = new Set(['pending', 'approved', 'borrowed', 'overdue']);
+
+export function useMyActiveLoans() {
+  const user = useAuthStore((state) => state.user);
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const isReader = user?.role === 'Reader';
+
+  return useQuery({
+    queryKey: ['my-active-loans', accessToken],
+    enabled: isReader && Boolean(accessToken),
+    staleTime: 5_000,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/loans?page=1&pageSize=100`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      });
+      const result = await getApiData<{ items?: MyActiveLoan[] }>(response, 'Không tải được phiếu mượn của bạn');
+      const items = result.data.items ?? [];
+      return items.filter((loan) => OPEN_LOAN_STATUSES.has(loan.status.toLowerCase()));
+    },
+  });
+}
+
+export function useMyBookReservations() {
+  const user = useAuthStore((state) => state.user);
+  const accessToken = useAuthStore((state) => state.accessToken);
+  const isReader = user?.role === 'Reader';
+
+  return useQuery({
+    queryKey: ['my-book-reservations', accessToken],
+    enabled: isReader && Boolean(accessToken),
+    staleTime: 5_000,
+    refetchInterval: 5_000,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(`${API_BASE_URL}/api/v1/me/circulation/reservations`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal,
+      });
+      const result = await getApiData<MyOpenReservation[]>(response, 'Không tải được đặt trước của bạn');
+      return Array.isArray(result.data) ? result.data : [];
+    },
   });
 }
 

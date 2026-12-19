@@ -279,15 +279,20 @@ public class CirculationRepository : ICirculationRepository
     public async Task<IReadOnlyDictionary<DateTime, int>> GetPickupRequestCountsAsync(
         IReadOnlyList<DateTime> pickupTimesUtc, CancellationToken ct)
     {
-        var times = pickupTimesUtc.Distinct().ToArray();
-        if (times.Length == 0) return new Dictionary<DateTime, int>();
+        // Use the instance List.Contains method for stable EF parameter extraction.
+        var times = pickupTimesUtc.Distinct().ToList();
+        if (times.Count == 0) return new Dictionary<DateTime, int>();
 
-        return await _db.BorrowRecords.AsNoTracking()
-            .Where(x => x.PickupAt.HasValue && times.Contains(x.PickupAt.Value)
-                && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
-            .GroupBy(x => x.PickupAt!.Value)
-            .Select(group => new { PickupAt = group.Key, Count = group.Count() })
-            .ToDictionaryAsync(x => x.PickupAt, x => x.Count, ct);
+        var counts = new Dictionary<DateTime, int>();
+        foreach (var pickupAtUtc in times)
+        {
+            var count = await _db.BorrowRecords.AsNoTracking()
+                .CountAsync(x => x.PickupAt == pickupAtUtc
+                    && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved), ct);
+            counts[pickupAtUtc] = count;
+        }
+
+        return counts;
     }
 
     public Task LockReservationBookAsync(Guid bookId, CancellationToken ct)
@@ -311,13 +316,29 @@ public class CirculationRepository : ICirculationRepository
 
     public async Task<IReadOnlyList<Guid>> GetExpiredPickupRequestIdsAsync(
         DateTime expiredBeforeUtc, int limit, CancellationToken ct)
-        => await _db.BorrowRecords.AsNoTracking()
-            .Where(x => x.PickupAt.HasValue && x.PickupAt.Value <= expiredBeforeUtc
+    {
+        if (limit <= 0) return Array.Empty<Guid>();
+
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(
+            OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Ho_Chi_Minh");
+        var utcCutoff = new DateTimeOffset(DateTime.SpecifyKind(expiredBeforeUtc, DateTimeKind.Utc));
+        var localCutoff = TimeZoneInfo.ConvertTime(utcCutoff, zone).DateTime.AddMinutes(-30);
+        var date = localCutoff.Date;
+        var latestExpiredPickupAtLocal = localCutoff.TimeOfDay >= TimeSpan.FromHours(17)
+            ? date.AddHours(13)
+            : localCutoff.TimeOfDay >= TimeSpan.FromHours(12)
+                ? date.AddHours(8)
+                : date.AddDays(-1).AddHours(13);
+        var latestExpiredPickupAt = TimeZoneInfo.ConvertTimeToUtc(latestExpiredPickupAtLocal, zone);
+
+        return await _db.BorrowRecords.AsNoTracking()
+            .Where(x => x.PickupAt.HasValue && x.PickupAt.Value <= latestExpiredPickupAt
                 && (x.Status == BorrowStatus.Pending || x.Status == BorrowStatus.Approved))
             .OrderBy(x => x.PickupAt)
             .Select(x => x.Id)
             .Take(limit)
             .ToListAsync(ct);
+    }
 
     public Task LockBorrowRequestAsync(Guid loanId, CancellationToken ct)
         => _db.Database.ExecuteSqlInterpolatedAsync(
@@ -678,8 +699,12 @@ public class CirculationRepository : ICirculationRepository
             _db.Reservations.AsNoTracking()
                 .Include(x => x.Reader)
                 .Include(x => x.Book)
-                .Where(x => x.Status == CirculationRules.ReservationPending || x.Status == CirculationRules.ReservationReady)
-                .OrderBy(x => x.ReservedAt),
+                .Where(x => x.Status == CirculationRules.ReservationPendingApproval
+                            || x.Status == CirculationRules.ReservationPending
+                            || x.Status == CirculationRules.ReservationReady)
+                .OrderBy(x => x.QueuedAt)
+                .ThenBy(x => x.ReservedAt)
+                .ThenBy(x => x.Id),
             ct);
 
     public Task<IReadOnlyList<CirculationReservationDto>> GetReservationsForReaderAsync(Guid readerId, CancellationToken ct)
@@ -693,7 +718,10 @@ public class CirculationRepository : ICirculationRepository
             ct);
 
     public Task<Reservation?> GetTrackedReservationAsync(Guid id, CancellationToken ct)
-        => _db.Reservations.Include(x => x.Book).FirstOrDefaultAsync(x => x.Id == id, ct);
+        => _db.Reservations
+            .Include(x => x.Book)
+            .Include(x => x.Reader)
+            .FirstOrDefaultAsync(x => x.Id == id, ct);
 
     public Task<bool> HasOpenReservationAsync(Guid readerId, Guid bookId, CancellationToken ct)
     {
@@ -701,7 +729,18 @@ public class CirculationRepository : ICirculationRepository
         return _db.Reservations.AnyAsync(x =>
             x.ReaderId == readerId &&
             x.BookId == bookId &&
-            (x.Status == CirculationRules.ReservationPending
+            (x.Status == CirculationRules.ReservationPendingApproval
+             || x.Status == CirculationRules.ReservationPending
+             || (x.Status == CirculationRules.ReservationReady && (x.ExpiresAt == null || x.ExpiresAt >= now))), ct);
+    }
+
+    public Task<int> CountOpenReservationsForReaderAsync(Guid readerId, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        return _db.Reservations.CountAsync(x =>
+            x.ReaderId == readerId &&
+            (x.Status == CirculationRules.ReservationPendingApproval
+             || x.Status == CirculationRules.ReservationPending
              || (x.Status == CirculationRules.ReservationReady && (x.ExpiresAt == null || x.ExpiresAt >= now))), ct);
     }
 
@@ -718,28 +757,97 @@ public class CirculationRepository : ICirculationRepository
     public Task<Reservation?> FindOpenReservationAsync(Guid readerId, Guid bookId, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        return _db.Reservations.FirstOrDefaultAsync(x =>
-            x.ReaderId == readerId &&
-            x.BookId == bookId &&
-            (x.Status == CirculationRules.ReservationPending
-             || (x.Status == CirculationRules.ReservationReady && (x.ExpiresAt == null || x.ExpiresAt >= now))), ct);
+        return _db.Reservations
+            .Where(x =>
+                x.ReaderId == readerId &&
+                x.BookId == bookId &&
+                (x.Status == CirculationRules.ReservationPendingApproval
+                 || x.Status == CirculationRules.ReservationPending
+                 || (x.Status == CirculationRules.ReservationReady && (x.ExpiresAt == null || x.ExpiresAt >= now))))
+            .OrderByDescending(x => x.Status == CirculationRules.ReservationReady)
+            .ThenBy(x => x.QueuedAt)
+            .FirstOrDefaultAsync(ct);
     }
 
     public async Task<IReadOnlyList<ExpiredReservationDto>> ExpireReadyReservationsAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var expired = await _db.Reservations.AsNoTracking()
+        var expiredRows = await _db.Reservations
+            .Include(x => x.Book)
+            .Include(x => x.Reader)
             .Where(x => x.Status == CirculationRules.ReservationReady && x.ExpiresAt != null && x.ExpiresAt < now)
-            .Select(x => new ExpiredReservationDto(x.Id, x.ReaderId, x.BookId, x.Book.Title, x.ExpiresAt))
+            .OrderBy(x => x.ExpiresAt)
+            .ThenBy(x => x.Id)
             .ToListAsync(ct);
-        if (expired.Count == 0)
-            return expired;
-        await _db.Reservations
-            .Where(x => x.Status == CirculationRules.ReservationReady && x.ExpiresAt != null && x.ExpiresAt < now)
-            .ExecuteUpdateAsync(set => set
-                .SetProperty(x => x.Status, CirculationRules.ReservationExpired)
-                .SetProperty(x => x.UpdatedAt, now), ct);
-        return expired;
+        if (expiredRows.Count == 0)
+            return [];
+
+        var results = new List<ExpiredReservationDto>(expiredRows.Count);
+        var blockUntil = now.AddDays(CirculationRules.ReservationBlockDays);
+        foreach (var row in expiredRows)
+        {
+            var originalExpiry = row.ExpiresAt;
+            row.MissCount += 1;
+            row.ExpiresAt = null;
+            row.ReminderSentAt = null;
+            row.UpdatedAt = now;
+
+            if (row.MissCount == 1)
+            {
+                row.Status = CirculationRules.ReservationPending;
+                row.QueuedAt = now;
+                row.Notes = "Hết hạn 48 giờ lần 1, đã chuyển xuống cuối hàng đợi.";
+                results.Add(new ExpiredReservationDto(
+                    row.Id, row.ReaderId, row.BookId, row.Book.Title, originalExpiry,
+                    MissCount: row.MissCount, Requeued: true, BlockedUntil: null));
+            }
+            else
+            {
+                row.Status = CirculationRules.ReservationCancelled;
+                row.CancelReason = "Tự động hủy do không nhận sách đặt trước lần thứ 2.";
+                row.Notes = row.CancelReason;
+                if (row.Reader.ReservationBlockedUntil is null || row.Reader.ReservationBlockedUntil < blockUntil)
+                {
+                    row.Reader.ReservationBlockedUntil = blockUntil;
+                    row.Reader.UpdatedAt = now;
+                }
+                results.Add(new ExpiredReservationDto(
+                    row.Id, row.ReaderId, row.BookId, row.Book.Title, originalExpiry,
+                    MissCount: row.MissCount, Requeued: false, BlockedUntil: row.Reader.ReservationBlockedUntil));
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+        return results;
+    }
+
+    public async Task<IReadOnlyList<ExpiringReservationReminderDto>> ClaimExpiringReadyReservationsAsync(
+        DateTime remindBeforeUtc, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var rows = await _db.Reservations
+            .Include(x => x.Book)
+            .Where(x => x.Status == CirculationRules.ReservationReady
+                        && x.ExpiresAt != null
+                        && x.ExpiresAt > now
+                        && x.ExpiresAt <= remindBeforeUtc
+                        && x.ReminderSentAt == null)
+            .OrderBy(x => x.ExpiresAt)
+            .ToListAsync(ct);
+        if (rows.Count == 0)
+            return [];
+
+        foreach (var row in rows)
+        {
+            row.ReminderSentAt = now;
+            row.UpdatedAt = now;
+        }
+        await _db.SaveChangesAsync(ct);
+
+        return rows
+            .Select(row => new ExpiringReservationReminderDto(
+                row.Id, row.ReaderId, row.BookId, row.Book.Title, row.ExpiresAt!.Value))
+            .ToList();
     }
 
     public async Task<Reservation?> ReadyNextReservationAsync(Guid bookId, int pickupHours, CancellationToken ct)
@@ -755,6 +863,7 @@ public class CirculationRepository : ICirculationRepository
         {
             tracked.Status = CirculationRules.ReservationReady;
             tracked.ExpiresAt = expires;
+            tracked.ReminderSentAt = null;
             tracked.UpdatedAt = now;
         }
 
@@ -779,6 +888,12 @@ public class CirculationRepository : ICirculationRepository
             x.BookId == bookId &&
             x.Location != null &&
             x.IsAvailable &&
+            x.Condition != BookCondition.Damaged &&
+            x.Condition != BookCondition.Lost, ct);
+
+    public Task<int> CountTotalCopiesAsync(Guid bookId, CancellationToken ct)
+        => _db.BookCopies.CountAsync(x =>
+            x.BookId == bookId &&
             x.Condition != BookCondition.Damaged &&
             x.Condition != BookCondition.Lost, ct);
 
@@ -837,9 +952,9 @@ public class CirculationRepository : ICirculationRepository
         };
         var policies = await _db.PolicyRules.AsNoTracking()
             .Include(x => x.Parameters)
-            .Where(x => requiredTypes.Contains(x.PolicyType) && x.Status == PolicyRuleStatus.Active)
-            .Where(x => x.EffectiveFrom == null || x.EffectiveFrom <= now)
-            .Where(x => x.EffectiveTo == null || x.EffectiveTo >= now)
+            .Where(x => requiredTypes.Contains(x.PolicyType) && x.Status == PolicyRuleStatus.Active
+                && (x.EffectiveFrom == null || x.EffectiveFrom <= now)
+                && (x.EffectiveTo == null || x.EffectiveTo >= now))
             .OrderByDescending(x => x.Priority)
             .ToListAsync(ct);
         var parameters = policies
@@ -880,14 +995,19 @@ public class CirculationRepository : ICirculationRepository
             SelfRenewAfterDays = ReadInt(renewal, "self_renew_after_days") ?? 1,
             TextbookRequiresApproval = ReadBool(renewal, "textbook_requires_approval") || ReadBool(category, "textbook_requires_approval"),
             FinePerDay = ReadInt(fine, "overdue_fee_per_day") ?? 0,
-            DamageFee = ReadInt(fine, "damage_fee") ?? ReadInt(fine, "damaged_book_fee") ?? 0,
-            LostFee = ReadInt(fine, "lost_book_fee") ?? ReadInt(fine, "lost_fee") ?? 0,
+            LightDamageCompensationFactor = ReadDecimal(fine, "light_damage_compensation_factor") ?? 0m,
+            SevereDamageCompensationFactor = ReadDecimal(fine, "severe_damage_compensation_factor") ?? 0m,
+            LostBookCompensationFactor = ReadDecimal(fine, "lost_book_compensation_factor") ?? 0m,
             RestrictIfUnpaid = !fine.ContainsKey("restrict_if_unpaid") || ReadBool(fine, "restrict_if_unpaid"),
             AllowReservation = !reservation.ContainsKey("allow_reservation") || ReadBool(reservation, "allow_reservation"),
             HoldHours = ReadInt(reservation, "hold_hours"),
             PickupDeadlineHours = ReadInt(reservation, "pickup_deadline_hours") ?? ReadInt(reservation, "hold_hours") ?? 24,
             PickupSlotMinutes = Math.Max(1, ReadInt(reservation, "pickup_slot_minutes") ?? 30),
-            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 2),
+            PickupDaysAhead = Math.Clamp(ReadInt(reservation, "pickup_days_ahead") ?? 2, 1, 365),
+            PickupMorningStartTime = ReadTime(reservation, "pickup_morning_start_time") ?? new TimeOnly(8, 0),
+            PickupMorningEndTime = ReadTime(reservation, "pickup_morning_end_time") ?? new TimeOnly(12, 0),
+            PickupAfternoonStartTime = ReadTime(reservation, "pickup_afternoon_start_time") ?? new TimeOnly(13, 0),
+            PickupAfternoonEndTime = ReadTime(reservation, "pickup_afternoon_end_time") ?? new TimeOnly(17, 0),
             PickupCapacityPerSlot = Math.Clamp(ReadInt(reservation, "pickup_capacity_per_slot") ?? 5, 1, 200),
             BlockBorrowIfOverdue = !limit.ContainsKey("block_if_overdue") || ReadBool(limit, "block_if_overdue")
         };
@@ -944,13 +1064,14 @@ public class CirculationRepository : ICirculationRepository
             UPDATE reservations
             SET status = 'ready',
                 expires_at = @expires,
+                reminder_sent_at = NULL,
                 updated_at = @now
             WHERE id = (
                 SELECT id FROM reservations
                 WHERE book_id = @bookId
                   AND status = 'pending'
                   AND is_deleted = FALSE
-                ORDER BY reserved_at
+                ORDER BY queued_at, reserved_at, id
                 FOR UPDATE SKIP LOCKED
                 LIMIT 1
             )
@@ -1008,16 +1129,58 @@ public class CirculationRepository : ICirculationRepository
         return null;
     }
 
+    private static TimeOnly? ReadTime(IReadOnlyDictionary<string, string> map, string key)
+        => map.TryGetValue(key, out var raw)
+            && TimeOnly.TryParseExact(raw, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+            ? value
+            : null;
+
+    private static decimal? ReadDecimal(IReadOnlyDictionary<string, string> map, string key)
+    {
+        if (!map.TryGetValue(key, out var raw)) return null;
+        if (decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var value))
+            return value;
+        return decimal.TryParse(raw, NumberStyles.Number, CultureInfo.GetCultureInfo("vi-VN"), out value)
+            ? value
+            : null;
+    }
+
     private static bool ReadBool(IReadOnlyDictionary<string, string> map, string key)
     {
         if (!map.TryGetValue(key, out var raw)) return false;
         return raw.Equals("true", StringComparison.OrdinalIgnoreCase) || raw == "1";
     }
 
-    private static async Task<IReadOnlyList<CirculationReservationDto>> MapReservationsAsync(
+    private async Task<IReadOnlyList<CirculationReservationDto>> MapReservationsAsync(
         IQueryable<Reservation> query, CancellationToken ct)
     {
         var rows = await query.ToListAsync(ct);
+        var pendingBookIds = rows
+            .Where(x => x.Status == CirculationRules.ReservationPending)
+            .Select(x => x.BookId)
+            .Distinct()
+            .ToList();
+
+        var positionById = new Dictionary<Guid, int>();
+        if (pendingBookIds.Count > 0)
+        {
+            var queuedRows = await _db.Reservations.AsNoTracking()
+                .Where(x => pendingBookIds.Contains(x.BookId) && x.Status == CirculationRules.ReservationPending)
+                .OrderBy(x => x.QueuedAt)
+                .ThenBy(x => x.ReservedAt)
+                .ThenBy(x => x.Id)
+                .Select(x => new { x.Id, x.BookId })
+                .ToListAsync(ct);
+            foreach (var group in queuedRows.GroupBy(x => x.BookId))
+            {
+                var pos = 1;
+                foreach (var item in group)
+                {
+                    positionById[item.Id] = pos++;
+                }
+            }
+        }
+
         return rows.Select(x => new CirculationReservationDto
         {
             Id = x.Id,
@@ -1027,7 +1190,13 @@ public class CirculationRepository : ICirculationRepository
             BookTitle = x.Book.Title,
             Status = x.Status,
             ReservedAt = x.ReservedAt,
-            ExpiresAt = x.ExpiresAt
+            QueuedAt = x.QueuedAt,
+            QueuePosition = positionById.TryGetValue(x.Id, out var position) ? position : null,
+            MissCount = x.MissCount,
+            ApprovedAt = x.ApprovedAt,
+            ExpiresAt = x.ExpiresAt,
+            CancelReason = x.CancelReason,
+            Notes = x.Notes
         }).ToList();
     }
 
@@ -1076,6 +1245,7 @@ public class CirculationRepository : ICirculationRepository
             BookTitle = incident.BookCopy?.Book?.Title ?? "Sách",
             ReaderName = incident.Reader?.FullName ?? "Độc giả",
             OverdueDays = overdueDays,
+            BookPrice = incident.BookCopy?.Book?.Price,
             HasRecordedOverdueFine = hasRecordedOverdueFine,
             SuggestedOverdueFine = !hasRecordedOverdueFine && overdueDays > 0 && finePerDay > 0
                 ? CirculationRules.OverdueFineAmount(overdueDays, finePerDay)
@@ -1211,6 +1381,7 @@ public class CirculationRepository : ICirculationRepository
             StudentId = loan.Reader.StudentId,
             LibrarianName = loan.Librarian?.FullName,
             BookCopyId = loan.BookCopyId,
+            BookId = loan.BookCopy.BookId,
             Barcode = loan.BookCopy.Barcode,
             BookTitle = loan.BookCopy.Book.Title,
             CoverImageUrl = loan.BookCopy.Book.CoverImageUrl,

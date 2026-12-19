@@ -105,8 +105,8 @@ public class CirculationMeController : ControllerBase
     public async Task<IActionResult> PickupSlots(CancellationToken ct)
     {
         var readerId = CirculationService.ReadUserId(User);
-        var slots = await _circulation.GetPickupSlotsAsync(readerId == Guid.Empty ? null : readerId, ct);
-        return Ok(ApiResponse<IReadOnlyList<PickupSlotDto>>.Ok(slots));
+        var schedule = await _circulation.GetPickupScheduleAsync(readerId == Guid.Empty ? null : readerId, ct);
+        return Ok(ApiResponse<PickupScheduleDto>.Ok(schedule));
     }
 
     /// <summary>Request to borrow a currently available copy by book ID.</summary>
@@ -155,6 +155,15 @@ public class CirculationMeController : ControllerBase
             : Unauthorized(ApiResponse<object>.Fail(result.Error!));
     }
 
+    [HttpGet("reservations/summary")]
+    public async Task<IActionResult> MyReservationSummary(CancellationToken ct)
+    {
+        var result = await _circulation.GetMyReservationSummaryAsync(CirculationService.ReadUserId(User), ct);
+        return result.IsSuccess
+            ? Ok(ApiResponse<ReaderReservationSummaryDto>.Ok(result.Data!))
+            : Unauthorized(ApiResponse<object>.Fail(result.Error!));
+    }
+
     [HttpPost("reservations")]
     public async Task<IActionResult> CreateReservation([FromBody] BorrowRequest request, CancellationToken ct)
     {
@@ -172,15 +181,22 @@ public class CirculationMeController : ControllerBase
     {
         var result = await _circulation.CreateMyReservationForBookAsync(
             CirculationService.ReadUserId(User), request.BookId, ct);
+        var message = result.Data?.Status == CirculationRules.ReservationPendingApproval
+            ? "Đã gửi yêu cầu đặt trước. Chờ thủ thư duyệt."
+            : "Đã đặt trước sách và đưa vào hàng đợi.";
         return result.IsSuccess
-            ? Ok(ApiResponse<CirculationReservationDto>.Ok(result.Data!, new { message = "Đã đặt trước sách." }))
+            ? Ok(ApiResponse<CirculationReservationDto>.Ok(result.Data!, new { message }))
             : BadRequest(ApiResponse<object>.Fail(result.Error!));
     }
 
     [HttpPost("reservations/{id:guid}/cancel")]
-    public async Task<IActionResult> CancelReservation(Guid id, CancellationToken ct)
+    public async Task<IActionResult> CancelReservation(
+        Guid id,
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] CancelReservationRequest? request,
+        CancellationToken ct)
     {
-        var result = await _circulation.CancelReservationAsync(id, CirculationService.ReadUserId(User), byLibrarian: false, ct);
+        var result = await _circulation.CancelReservationAsync(
+            id, CirculationService.ReadUserId(User), byLibrarian: false, ct, request?.Reason);
         return result.IsSuccess
             ? Ok(ApiResponse<bool>.Ok(true, new { message = "Đã hủy đặt trước." }))
             : BadRequest(ApiResponse<object>.Fail(result.Error!));

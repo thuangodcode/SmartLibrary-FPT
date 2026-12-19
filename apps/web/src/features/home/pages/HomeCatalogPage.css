@@ -130,6 +130,7 @@ html.dark .annual-catalog-page .book-card__borrow-count { color: #9bd2aa; }
 .catalog-message--error { background: #fae7dd; color: #8a3f25; }
 .catalog-pagination { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; margin-top: 40px; color: var(--catalog-soft); font-size: 12px; }
 .catalog-pagination button { display: inline-flex; min-height: 40px; align-items: center; gap: 7px; border: 0; background: #e1e8e3; padding: 0 13px; color: var(--catalog-green); font-size: 12px; font-weight: 750; cursor: pointer; }
+.catalog-pagination button:first-child { justify-self: start; }
 .catalog-pagination button:last-child { justify-self: end; }
 .catalog-pagination button svg { width: 16px; height: 16px; }
 .catalog-pagination button:not(:disabled):hover { background: var(--catalog-green); color: #fff; }

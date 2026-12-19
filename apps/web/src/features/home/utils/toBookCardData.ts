@@ -20,6 +20,7 @@ const card = (input: {
   matchScore?: number;
   matchLabel?: string;
   recommendReason?: string;
+  copyLocations?: string[];
 }): Book => {
   const available = input.availableCopies ?? 0;
   return {
@@ -43,6 +44,7 @@ const card = (input: {
     matchLabel: input.matchLabel,
     recommendReason: input.recommendReason,
     borrowCount: input.borrowCount,
+    copyLocations: input.copyLocations,
   };
 };
 
@@ -60,6 +62,7 @@ export const toBookCardData = (book: HomeBook): Book => card({
   borrowCount: typeof book.borrowCount === 'number' && Number.isFinite(book.borrowCount) ? book.borrowCount : undefined,
   availableCopies: book.availableCopies,
   totalCopies: book.totalCopies,
+  copyLocations: Array.isArray(book.copyLocations) ? book.copyLocations.filter((loc) => typeof loc === 'string' && loc.trim()) : [],
   description: book.description || '',
 });
 

@@ -20,6 +20,7 @@ export interface Book {
   recommendReason?: string;
   isNewArrival?: boolean;
   borrowCount?: number;
+  copyLocations?: string[];
 }
 
 export interface Category {

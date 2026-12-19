@@ -25,6 +25,7 @@ public class UserProfile : AuditableEntity, ISoftDeletable
     // New properties
     public ReaderType? ReaderType { get; set; }
     public DateTime? MembershipExpiresAt { get; set; }
+    public DateTime? ReservationBlockedUntil { get; set; }
     public string? Address { get; set; }
     public DateOnly? DateOfBirth { get; set; }
     public Guid? CreatedBy { get; set; }

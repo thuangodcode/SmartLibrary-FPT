@@ -21,8 +21,9 @@ public class CirculationServiceTests
         MaxRenewals = 4,
         RenewalDays = 14,
         FinePerDay = 5000,
-        DamageFee = 10000,
-        LostFee = 200000,
+        LightDamageCompensationFactor = 0.3m,
+        SevereDamageCompensationFactor = 0.7m,
+        LostBookCompensationFactor = 1.5m,
         RestrictIfUnpaid = true,
         AllowReservation = true,
         PickupCapacityPerSlot = 5,
@@ -71,6 +72,9 @@ public class CirculationServiceTests
         _repo.Setup(x => x.CountReadyReservationsAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(0);
         _repo.Setup(x => x.CountAvailableCopiesAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
         _repo.Setup(x => x.ExpireReadyReservationsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<ExpiredReservationDto>());
+        _repo.Setup(x => x.ClaimExpiringReadyReservationsAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<ExpiringReservationReminderDto>());
+        _repo.Setup(x => x.CountOpenReservationsForReaderAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountTotalCopiesAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
         _repo.Setup(x => x.TryClaimIncidentAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         _repo.Setup(x => x.ReadyNextReservationAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -360,7 +364,7 @@ public class CirculationServiceTests
     {
         var incident = PendingLostIncident();
         _repo.Setup(x => x.GetSettingsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationSettings { FinePerDay = 5000, DamageFee = 10000, LostFee = 0 });
+            .ReturnsAsync(new CirculationSettings { FinePerDay = 5000, LightDamageCompensationFactor = 0.3m, SevereDamageCompensationFactor = 0.7m, LostBookCompensationFactor = 0 });
         _repo.Setup(x => x.GetTrackedIncidentAsync(incident.Id, It.IsAny<CancellationToken>())).ReturnsAsync(incident);
 
         var result = await _sut.ConfirmIncidentAsync(
@@ -369,7 +373,7 @@ public class CirculationServiceTests
             Guid.NewGuid());
 
         result.IsSuccess.Should().BeFalse();
-        result.Error.Should().Contain("lost_book_fee");
+        result.Error.Should().Contain("hệ số bồi thường mất sách");
         _repo.Verify(x => x.AddFineAsync(It.IsAny<Fine>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -380,7 +384,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.GetTrackedIncidentAsync(incident.Id, It.IsAny<CancellationToken>())).ReturnsAsync(incident);
         _repo.Setup(x => x.HasCompensationFineAsync(incident.BorrowRecordId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
         _repo.Setup(x => x.GetIncidentDtoAsync(incident.Id, _settings.FinePerDay, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 200000 });
+            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 150000 });
 
         var result = await _sut.ConfirmIncidentAsync(
             incident.Id,
@@ -388,7 +392,7 @@ public class CirculationServiceTests
             Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(fine => fine.Amount == 200000), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(fine => fine.Amount == 150000), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -407,9 +411,9 @@ public class CirculationServiceTests
             {
                 Id = incident.Id,
                 Status = "CompensationPending",
-                CompensationAmount = 200000,
+                CompensationAmount = 150000,
                 OverdueAmount = 15000,
-                TotalAmount = 215000
+                TotalAmount = 165000
             });
 
         var result = await _sut.ConfirmIncidentAsync(incident.Id, new ConfirmIncidentRequest
@@ -420,11 +424,11 @@ public class CirculationServiceTests
         }, Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        result.Data!.TotalAmount.Should().Be(215000);
+        result.Data!.TotalAmount.Should().Be(165000);
         incident.Status.Should().Be(BookIncidentStatus.CompensationPending);
         incident.BookCopy.Condition.Should().Be(BookCondition.Lost);
         incident.BookCopy.IsAvailable.Should().BeFalse();
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 200000 && f.Reason.StartsWith("Bồi thường mất sách")), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 150000 && f.Reason.StartsWith("Bồi thường mất sách")), It.IsAny<CancellationToken>()), Times.Once);
         _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 15000 && f.Reason.StartsWith("Phạt quá hạn")), It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -456,7 +460,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.AddFineAsync(It.IsAny<Fine>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _repo.Setup(x => x.AddNotificationAsync(It.IsAny<Notification>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _repo.Setup(x => x.GetIncidentDtoAsync(incident.Id, _settings.FinePerDay, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 10000 });
+            .ReturnsAsync(new CirculationIncidentDto { Id = incident.Id, Status = "CompensationPending", CompensationAmount = 30000 });
 
         var result = await _sut.ConfirmIncidentAsync(incident.Id, new ConfirmIncidentRequest
         {
@@ -467,7 +471,7 @@ public class CirculationServiceTests
         result.IsSuccess.Should().BeTrue();
         incident.BookCopy.IsAvailable.Should().BeTrue();
         incident.BookCopy.Condition.Should().Be(BookCondition.LightDamaged);
-        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 10000 && f.Reason.StartsWith("Bồi thường hư hỏng")), It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Amount == 30000 && f.Reason.StartsWith("Bồi thường hư hỏng")), It.IsAny<CancellationToken>()), Times.Once);
         _repo.Verify(x => x.AddFineAsync(It.Is<Fine>(f => f.Reason.StartsWith("Phạt quá hạn")), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -552,7 +556,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.FindReaderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
         _repo.Setup(x => x.CountActiveLoansAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
 
-        var slots = await _sut.GetPickupSlotsAsync(reader.Id);
+        var slots = (await _sut.GetPickupScheduleAsync(reader.Id)).Slots;
 
         slots.Should().NotBeEmpty();
         slots.Should().OnlyContain(s => s.RemainingCapacity == 1 && s.Capacity == 2);
@@ -565,7 +569,7 @@ public class CirculationServiceTests
         _repo.Setup(x => x.FindReaderAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
         _repo.Setup(x => x.CountActiveLoansAsync(It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(2);
 
-        var slots = await _sut.GetPickupSlotsAsync(reader.Id);
+        var slots = (await _sut.GetPickupScheduleAsync(reader.Id)).Slots;
 
         slots.Should().BeEmpty();
     }
@@ -597,7 +601,7 @@ public class CirculationServiceTests
         result.IsSuccess.Should().BeTrue();
         loan.Status.Should().Be(BorrowStatus.Borrowed);
         loan.BorrowDate.Should().NotBeNull();
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 14, CirculationRules.IsMorning(loan.PickupAt!.Value)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 14, CirculationRules.IsMorning(loan.PickupAt!.Value, _settings), _settings));
         _repo.Verify(x => x.AddNotificationAsync(It.Is<Notification>(notification =>
             notification.Title == "Đã hoàn tất mượn sách"
             && notification.Message.Contains("SE123456")
@@ -629,7 +633,7 @@ public class CirculationServiceTests
         var result = await _sut.CompleteCheckoutAsync(loan.Id, Guid.NewGuid());
 
         result.IsSuccess.Should().BeTrue();
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 7, CirculationRules.IsMorning(loan.BorrowDate!.Value)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(loan.BorrowDate!.Value, 7, CirculationRules.IsMorning(loan.BorrowDate!.Value, _settings), _settings));
     }
 
     [Fact]
@@ -801,7 +805,7 @@ public class CirculationServiceTests
 
         result.IsSuccess.Should().BeTrue();
         loan.DueDate.Should().BeAfter(originalDueDate);
-        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(originalDueDate, _settings.RenewalDays, CirculationRules.IsMorning(originalDueDate)));
+        loan.DueDate.Should().Be(CirculationRules.CalculateDueDate(originalDueDate, _settings.RenewalDays, CirculationRules.IsMorning(originalDueDate, _settings), _settings));
         loan.RenewalCount.Should().Be(1);
         loan.Status.Should().Be(BorrowStatus.Borrowed);
         loan.Notes.Should().Contain("Tự gia hạn lần 1");
@@ -913,6 +917,7 @@ public class CirculationServiceTests
     {
         var copy = ReadyCopy();
         copy.IsAvailable = false;
+        copy.Book.Price = 100000;
         return new BookIncident
         {
             Id = Guid.NewGuid(),
@@ -1347,6 +1352,213 @@ public class CirculationServiceTests
         result.IsSuccess.Should().BeTrue();
         result.Data!.CreatedFineAmount.Should().BeNull();
         _repo.Verify(x => x.AddFineAsync(It.IsAny<Fine>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CreateBookReservation_WhenNoCopiesExistInLibrary_CreatesPendingApprovalWithoutStarting48HourTimer()
+    {
+        var reader = ActiveReader();
+        var bookId = Guid.NewGuid();
+        Reservation? added = null;
+        _repo.Setup(x => x.GetBookTitleAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync("Clean Architecture");
+        _repo.Setup(x => x.FindReaderAsync(reader.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
+        _repo.Setup(x => x.HasOpenReservationAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.HasActiveLoanForBookAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.CountOpenReservationsForReaderAsync(reader.Id, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountAvailableCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountReadyReservationsAsync(bookId, Guid.Empty, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountTotalCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.AddReservationAsync(It.IsAny<Reservation>(), It.IsAny<CancellationToken>()))
+            .Callback<Reservation, CancellationToken>((r, _) => { r.Id = Guid.NewGuid(); added = r; })
+            .Returns(Task.CompletedTask);
+        _repo.Setup(x => x.GetReservationsForReaderAsync(reader.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new[]
+            {
+                new CirculationReservationDto { Id = added!.Id, ReaderId = reader.Id, BookId = bookId, Status = added.Status, ExpiresAt = added.ExpiresAt }
+            });
+
+        var result = await _sut.CreateMyReservationForBookAsync(reader.Id, bookId);
+
+        result.IsSuccess.Should().BeTrue();
+        added.Should().NotBeNull();
+        added!.Status.Should().Be(CirculationRules.ReservationPendingApproval);
+        added.ExpiresAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateBookReservation_WhenCopiesExistInWarehouseOrBorrowed_AutoApprovesIntoPendingQueue()
+    {
+        var reader = ActiveReader();
+        var bookId = Guid.NewGuid();
+        Reservation? added = null;
+        _repo.Setup(x => x.GetBookTitleAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync("Clean Code");
+        _repo.Setup(x => x.FindReaderAsync(reader.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
+        _repo.Setup(x => x.HasOpenReservationAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.HasActiveLoanForBookAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.CountOpenReservationsForReaderAsync(reader.Id, It.IsAny<CancellationToken>())).ReturnsAsync(2);
+        _repo.Setup(x => x.CountAvailableCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountReadyReservationsAsync(bookId, Guid.Empty, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.CountTotalCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(3);
+        _repo.Setup(x => x.AddReservationAsync(It.IsAny<Reservation>(), It.IsAny<CancellationToken>()))
+            .Callback<Reservation, CancellationToken>((r, _) => { r.Id = Guid.NewGuid(); added = r; })
+            .Returns(Task.CompletedTask);
+        _repo.Setup(x => x.GetReservationsForReaderAsync(reader.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new[]
+            {
+                new CirculationReservationDto { Id = added!.Id, ReaderId = reader.Id, BookId = bookId, Status = added.Status, ExpiresAt = added.ExpiresAt }
+            });
+
+        var result = await _sut.CreateMyReservationForBookAsync(reader.Id, bookId);
+
+        result.IsSuccess.Should().BeTrue();
+        added!.Status.Should().Be(CirculationRules.ReservationPending);
+        added.ExpiresAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CreateBookReservation_WhenReaderHas3OpenReservations_Fails()
+    {
+        var reader = ActiveReader();
+        var bookId = Guid.NewGuid();
+        _repo.Setup(x => x.GetBookTitleAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync("Clean Code");
+        _repo.Setup(x => x.FindReaderAsync(reader.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
+        _repo.Setup(x => x.HasOpenReservationAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.HasActiveLoanForBookAsync(reader.Id, bookId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _repo.Setup(x => x.CountOpenReservationsForReaderAsync(reader.Id, It.IsAny<CancellationToken>())).ReturnsAsync(3);
+
+        var result = await _sut.CreateMyReservationForBookAsync(reader.Id, bookId);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("tối đa 3");
+    }
+
+    [Fact]
+    public async Task CreateBookReservation_WhenReaderIsTemporarilyBlocked_Fails()
+    {
+        var reader = ActiveReader();
+        reader.ReservationBlockedUntil = DateTime.UtcNow.AddDays(5);
+        var bookId = Guid.NewGuid();
+        _repo.Setup(x => x.GetBookTitleAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync("Clean Code");
+        _repo.Setup(x => x.FindReaderAsync(reader.Id.ToString(), It.IsAny<CancellationToken>())).ReturnsAsync(reader);
+
+        var result = await _sut.CreateMyReservationForBookAsync(reader.Id, bookId);
+
+        result.IsSuccess.Should().BeFalse();
+        result.Error.Should().Contain("tạm khóa");
+    }
+
+    [Fact]
+    public async Task ApproveReservation_MovesPendingApprovalToPendingWithoutStarting48HourTimerWhenBookNotReady()
+    {
+        var readerId = Guid.NewGuid();
+        var bookId = Guid.NewGuid();
+        var reservation = new Reservation
+        {
+            Id = Guid.NewGuid(),
+            ReaderId = readerId,
+            BookId = bookId,
+            Status = CirculationRules.ReservationPendingApproval,
+            Book = new Book { Id = bookId, Title = "Domain-Driven Design" }
+        };
+        _repo.Setup(x => x.GetTrackedReservationAsync(reservation.Id, It.IsAny<CancellationToken>())).ReturnsAsync(reservation);
+        _repo.Setup(x => x.CountAvailableCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.GetReservationsForReaderAsync(readerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new[]
+            {
+                new CirculationReservationDto { Id = reservation.Id, ReaderId = readerId, BookId = bookId, Status = reservation.Status, ExpiresAt = reservation.ExpiresAt }
+            });
+
+        var result = await _sut.ApproveReservationAsync(reservation.Id, Guid.NewGuid());
+
+        result.IsSuccess.Should().BeTrue();
+        reservation.Status.Should().Be(CirculationRules.ReservationPending);
+        reservation.ExpiresAt.Should().BeNull();
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerId && n.Title == "Yêu cầu đặt trước được duyệt"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CancelReservation_WhenReaderDeclinesReadyHold_ImmediatelyTransfersWith48HoursToNextReader()
+    {
+        var readerA = Guid.NewGuid();
+        var readerB = Guid.NewGuid();
+        var bookId = Guid.NewGuid();
+        var book = new Book { Id = bookId, Title = "Refactoring" };
+        var reservationA = new Reservation
+        {
+            Id = Guid.NewGuid(),
+            ReaderId = readerA,
+            BookId = bookId,
+            Status = CirculationRules.ReservationReady,
+            ExpiresAt = DateTime.UtcNow.AddHours(36),
+            Book = book
+        };
+        var reservationB = new Reservation
+        {
+            Id = Guid.NewGuid(),
+            ReaderId = readerB,
+            BookId = bookId,
+            Status = CirculationRules.ReservationReady,
+            ExpiresAt = DateTime.UtcNow.AddHours(48),
+            Book = book
+        };
+        _repo.Setup(x => x.GetTrackedReservationAsync(reservationA.Id, It.IsAny<CancellationToken>())).ReturnsAsync(reservationA);
+        _repo.Setup(x => x.CountAvailableCopiesAsync(bookId, It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _repo.Setup(x => x.CountReadyReservationsAsync(bookId, Guid.Empty, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.ReadyNextReservationAsync(bookId, 48, It.IsAny<CancellationToken>())).ReturnsAsync(reservationB);
+
+        var result = await _sut.CancelReservationAsync(reservationA.Id, readerA, byLibrarian: false);
+
+        result.IsSuccess.Should().BeTrue();
+        reservationA.Status.Should().Be(CirculationRules.ReservationCancelled);
+        reservationA.CancelReason.Should().Contain("từ chối nhận");
+        _repo.Verify(x => x.ReadyNextReservationAsync(bookId, 48, It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerB && n.Title == "Đến lượt nhận sách đặt trước"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ProcessReservationExpirations_HandlesMiss1RequeueMiss2PenaltyTransferAndReminders()
+    {
+        var readerA = Guid.NewGuid();
+        var readerC = Guid.NewGuid();
+        var readerB = Guid.NewGuid();
+        var readerD = Guid.NewGuid();
+        var book1 = Guid.NewGuid();
+        var book2 = Guid.NewGuid();
+        var blockUntil = DateTime.UtcNow.AddDays(7);
+
+        _repo.Setup(x => x.ExpireReadyReservationsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new ExpiredReservationDto(Guid.NewGuid(), readerA, book1, "Book 1", DateTime.UtcNow.AddMinutes(-5), MissCount: 1, Requeued: true, BlockedUntil: null),
+                new ExpiredReservationDto(Guid.NewGuid(), readerC, book2, "Book 2", DateTime.UtcNow.AddMinutes(-5), MissCount: 2, Requeued: false, BlockedUntil: blockUntil)
+            });
+        _repo.Setup(x => x.CountAvailableCopiesAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        _repo.Setup(x => x.CountReadyReservationsAsync(It.IsAny<Guid>(), Guid.Empty, It.IsAny<CancellationToken>())).ReturnsAsync(0);
+        _repo.Setup(x => x.ReadyNextReservationAsync(book1, 48, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Reservation { Id = Guid.NewGuid(), ReaderId = readerB, BookId = book1, Book = new Book { Id = book1, Title = "Book 1" }, ExpiresAt = DateTime.UtcNow.AddHours(48) });
+        _repo.Setup(x => x.ReadyNextReservationAsync(book2, 48, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Reservation?)null);
+        _repo.Setup(x => x.ClaimExpiringReadyReservationsAsync(It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { new ExpiringReservationReminderDto(Guid.NewGuid(), readerD, book1, "Book 1", DateTime.UtcNow.AddHours(6)) });
+
+        await _sut.ProcessReservationExpirationsAsync();
+
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerA && n.Title == "Hết thời hạn nhận sách đặt trước" && n.Message.Contains("cuối hàng đợi")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerC && n.Title == "Đã hủy đặt trước do quá hạn lần 2" && n.Message.Contains("tạm khóa 7 ngày")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerB && n.Title == "Đến lượt nhận sách đặt trước"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _repo.Verify(x => x.AddNotificationAsync(
+            It.Is<Notification>(n => n.UserId == readerD && n.Title == "Sách đặt trước sắp hết hạn nhận"),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private void SetupEligibleReader(UserProfile reader)
