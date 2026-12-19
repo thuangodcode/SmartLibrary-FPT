@@ -64,6 +64,10 @@
   gap: 8px;
 }
 
+.lqr-tabs--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .lqr-tab {
   height: 40px;
   border-radius: 10px;

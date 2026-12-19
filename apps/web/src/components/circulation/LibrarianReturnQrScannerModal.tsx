@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
-  Keyboard,
   LoaderCircle,
   QrCode,
   RotateCcw,
@@ -57,7 +56,7 @@ interface Props {
   onConfirmed: () => void;
 }
 
-type ScanMode = 'camera' | 'image' | 'manual';
+type ScanMode = 'camera' | 'image';
 type ReturnConditionChoice = 'Normal' | 'Overdue' | 'LightDamaged' | 'Damaged';
 
 function formatDateTime(value: string | null | undefined) {
@@ -83,7 +82,6 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
   const { showToast } = useToast();
 
   const [mode, setMode] = useState<ScanMode>('camera');
-  const [manualCode, setManualCode] = useState('');
   const [scannedCode, setScannedCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -162,14 +160,12 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
 
   useEffect(() => {
     if (open && initialCode) {
-      setMode('manual');
-      setManualCode(initialCode);
       void performLookup(initialCode);
     }
   }, [open, initialCode, performLookup]);
 
   useEffect(() => {
-    if (!open || mode !== 'camera' || lookup || confirmedSuccess) {
+    if (!open || initialCode || mode !== 'camera' || lookup || confirmedSuccess) {
       stopCamera();
       return;
     }
@@ -179,7 +175,7 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
 
     const startCamera = async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Trình duyệt không hỗ trợ camera. Bạn có thể chuyển sang Tải ảnh QR hoặc Nhập mã.');
+        setCameraError('Trình duyệt không hỗ trợ camera. Bạn có thể chuyển sang Tải ảnh QR hoặc dùng Trả sách thủ công.');
         return;
       }
       try {
@@ -215,7 +211,7 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
           }
         }, 220);
       } catch {
-        setCameraError('Không mở được camera (chưa cấp quyền hoặc máy không có webcam). Hãy dùng Tải ảnh QR hoặc Nhập mã.');
+        setCameraError('Không mở được camera (chưa cấp quyền hoặc máy không có webcam). Hãy dùng Tải ảnh QR hoặc Trả sách thủ công.');
       }
     };
 
@@ -231,7 +227,6 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
       stopCamera();
       setLookup(null);
       setScannedCode('');
-      setManualCode('');
       setConfirmedSuccess(false);
       setCameraError('');
       setCondition('Normal');
@@ -336,7 +331,6 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
   const handleReset = () => {
     setLookup(null);
     setScannedCode('');
-    setManualCode('');
     setConfirmedSuccess(false);
     setCondition('Normal');
     setDamageFee('');
@@ -355,7 +349,10 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
       <div className="lqr-modal" role="dialog" aria-modal="true" aria-label="Quét mã QR trả sách">
         <div className="lqr-head">
           <div>
-            <h2><QrCode size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} />Quét mã QR trả sách</h2>
+            <h2>
+              <QrCode size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} />
+              {initialCode ? 'Kiểm tra & Xác nhận trả sách' : 'Quét mã QR trả sách'}
+            </h2>
             <p>Tự động kiểm tra đúng hạn / quá hạn và cho phép đánh giá hư hỏng, nhập tiền bồi thường trước khi xác nhận.</p>
           </div>
           <button type="button" className="lqr-close" onClick={onClose} aria-label="Đóng">
@@ -363,31 +360,26 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
           </button>
         </div>
 
-        <div className="lqr-tabs">
-          <button
-            type="button"
-            className={`lqr-tab${mode === 'camera' ? ' lqr-tab--active' : ''}`}
-            onClick={() => { setMode('camera'); setLookup(null); setConfirmedSuccess(false); }}
-          >
-            <Camera size={15} /> Camera
-          </button>
-          <button
-            type="button"
-            className={`lqr-tab${mode === 'image' ? ' lqr-tab--active' : ''}`}
-            onClick={() => { setMode('image'); setLookup(null); setConfirmedSuccess(false); }}
-          >
-            <Upload size={15} /> Tải ảnh QR
-          </button>
-          <button
-            type="button"
-            className={`lqr-tab${mode === 'manual' ? ' lqr-tab--active' : ''}`}
-            onClick={() => { setMode('manual'); setLookup(null); setConfirmedSuccess(false); }}
-          >
-            <Keyboard size={15} /> Nhập mã tay
-          </button>
-        </div>
+        {!initialCode && (
+          <div className="lqr-tabs lqr-tabs--2">
+            <button
+              type="button"
+              className={`lqr-tab${mode === 'camera' ? ' lqr-tab--active' : ''}`}
+              onClick={() => { setMode('camera'); setLookup(null); setConfirmedSuccess(false); }}
+            >
+              <Camera size={15} /> Camera
+            </button>
+            <button
+              type="button"
+              className={`lqr-tab${mode === 'image' ? ' lqr-tab--active' : ''}`}
+              onClick={() => { setMode('image'); setLookup(null); setConfirmedSuccess(false); }}
+            >
+              <Upload size={15} /> Tải ảnh QR
+            </button>
+          </div>
+        )}
 
-        {!lookup && mode === 'camera' && (
+        {!initialCode && !lookup && mode === 'camera' && (
           cameraError ? (
             <div className="lqr-banner lqr-banner--error">
               <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 1 }} />
@@ -402,7 +394,7 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
           )
         )}
 
-        {!lookup && mode === 'image' && (
+        {!initialCode && !lookup && mode === 'image' && (
           <label className="lqr-upload-zone">
             <Upload size={26} color="#ea580c" />
             <strong style={{ fontSize: 14, color: '#0f172a' }}>Chọn ảnh mã QR trả sách (.PNG, .JPG)</strong>
@@ -418,25 +410,6 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
               }}
             />
           </label>
-        )}
-
-        {mode === 'manual' && (
-          <form
-            className="lqr-manual-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void performLookup(manualCode);
-            }}
-          >
-            <input
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Nhập mã trả sách (SLRT-...), mã phiếu (PM...) hoặc mã vạch sách..."
-            />
-            <button type="submit" className="lqr-btn lqr-btn--primary" disabled={loading || !manualCode.trim()}>
-              {loading ? <LoaderCircle className="spin" size={15} /> : 'Kiểm tra'}
-            </button>
-          </form>
         )}
 
         {loading && (
@@ -577,7 +550,7 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
         )}
 
         <div className="lqr-footer">
-          {lookup && (
+          {!initialCode && lookup && (
             <button type="button" className="lqr-btn" onClick={handleReset}>
               Quét mã khác
             </button>
