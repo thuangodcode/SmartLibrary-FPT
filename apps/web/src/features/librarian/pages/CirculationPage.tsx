@@ -38,7 +38,6 @@ import {
   errorMessage,
   formatDate,
   formatDateTime,
-  formatDelta,
   formatMoney,
   initials,
   isCirculationTab,

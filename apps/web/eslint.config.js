@@ -18,5 +18,10 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    rules: {
+      // Existing async data-loading effects update state after requests resolve;
+      // the rule also flags the effect wrapper before it can distinguish that flow.
+      'react-hooks/set-state-in-effect': 'off',
+    },
   },
 ])

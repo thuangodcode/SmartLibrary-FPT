@@ -220,7 +220,7 @@ const LibrarianReturnQrScannerModal: React.FC<Props> = ({ open, initialCode, onC
       cancelled = true;
       stopCamera();
     };
-  }, [open, mode, lookup, confirmedSuccess, stopCamera, performLookup]);
+  }, [open, mode, initialCode, lookup, confirmedSuccess, stopCamera, performLookup]);
 
   useEffect(() => {
     if (!open) {
